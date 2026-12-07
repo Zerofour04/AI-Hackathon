@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 
 from showroom import store
 from showroom.agent import chat
+from showroom.agent import llm as llm_module
 from showroom.agent.chat import (
     MAX_TOOL_ROUNDS,
     SYSTEM_PROMPT,
@@ -526,6 +527,22 @@ def test_model_requests_are_bounded(monkeypatch):
     assert sdk.max_retries == 1 and (sdk.max_retries + 1) * sdk.timeout <= chat.TURN_SECONDS
 
 
+def test_the_key_comes_from_the_environment_else_from_backend_env(tmp_path, monkeypatch):
+    """The environment variable wins; without it the client takes the key from backend/.env.
+
+    The key stays a SecretStr, so its str and repr show only asterisks.
+    """
+    env_file = tmp_path / ".env"
+    env_file.write_text("OPENAI_API_KEY=file-key\n")
+    monkeypatch.setattr(llm_module, "ENV_FILE", env_file, raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert OpenAIClient()._client.api_key == "file-key"
+    key = llm_module.openai_api_key()
+    assert "file-key" not in f"{key} {key!r}"
+    monkeypatch.setenv("OPENAI_API_KEY", "env-key")
+    assert OpenAIClient()._client.api_key == "env-key"
+
+
 def test_openai_client_streams_and_replays_tool_calls():
     """Over the real SDK: text and tool calls stream, and the next request replays the call."""
     function_call = {
@@ -598,8 +615,9 @@ def test_cli_prints_text_and_commands(monkeypatch, capsys):
     assert "No ERP integration (SAP, DATEV) yet" in context and '"topic": "Finance"' in context
 
 
-def test_cli_without_api_key_fails_clearly(monkeypatch, capsys):
+def test_cli_without_api_key_fails_clearly(tmp_path, monkeypatch, capsys):
     """The command line stops with a clear message instead of a stack trace."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(llm_module, "ENV_FILE", tmp_path / "missing.env", raising=False)
     assert chat.main(["Hello?"]) == 2
     assert "OPENAI_API_KEY is not set" in capsys.readouterr().err

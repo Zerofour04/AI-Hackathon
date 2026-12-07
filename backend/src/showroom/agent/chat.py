@@ -7,7 +7,7 @@ tools. Every call is checked against the allow-lists first (the catalog for proj
 topics, the open project's manifest for step and anchor IDs); an accepted call becomes a command
 through :func:`to_wire`.
 
-Try it from ``backend/`` (needs ``OPENAI_API_KEY``)::
+Try it from ``backend/`` (needs ``OPENAI_API_KEY`` in the environment or ``backend/.env``)::
 
     uv run python -m showroom.agent.chat "Does it work with SAP?" --project invoice-ai
 """
@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import json
 import logging
-import os
 import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -29,7 +28,7 @@ from ..db import Connection
 from ..ingestion.extract import extract_from_directory
 from ..models import ChatMessage, ContextBundle, Memory, Source
 from .embeddings import OpenAIEmbedder
-from .llm import LLMClient, OpenAIClient, ToolCall
+from .llm import LLMClient, OpenAIClient, ToolCall, openai_api_key
 from .memory import StoreMemoryStorage, VisitorMemory, stored_turns
 
 log = logging.getLogger(__name__)
@@ -578,8 +577,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("question")
     parser.add_argument("--project", help="ID of the open project, e.g. invoice-ai")
     args = parser.parse_args(argv)
-    if not os.environ.get("OPENAI_API_KEY"):
-        print("error: OPENAI_API_KEY is not set; export it to talk to the agent.", file=sys.stderr)
+    if openai_api_key() is None:
+        print(
+            "error: OPENAI_API_KEY is not set (environment or backend/.env); set it to talk to "
+            "the agent.",
+            file=sys.stderr,
+        )
         return 2
     bundles = seeded_bundles()
     if args.project and args.project not in bundles:

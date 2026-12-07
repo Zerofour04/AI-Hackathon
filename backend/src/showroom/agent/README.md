@@ -10,9 +10,9 @@
 - Tools and guards: docs/PROJECT.md §5. A call with an ID outside the catalog or the open
   project's manifest sends nothing to the UI; the model gets an error and can correct the call.
   At most 4 tool rounds per turn. The route's `CommandGuard` checks every command again.
-- Model: OpenAI Responses API with `OPENAI_CHAT_MODEL` (default `gpt-6.2-sol`). The SDK reads
-  `OPENAI_API_KEY` from the environment only, not from `backend/.env`. Tests pass another
-  `LLMClient`: `functools.partial(run_agent, llm=...)`.
+- Model: OpenAI Responses API with `OPENAI_CHAT_MODEL` (default `gpt-6.2-sol`). The key is
+  `OPENAI_API_KEY` from the environment, else from `backend/.env` (`llm.openai_api_key`).
+  Tests pass another `LLMClient`: `functools.partial(run_agent, llm=...)`.
 - Memory: the prompt gets the latest remembered turns of `memory.summary` (Semvec envelope or
   plain text, up to 2,000 characters), read without a key or network.
   `remember_turn(conn, visitor_id, question, answer)` stores a turn. It blocks (embedding
