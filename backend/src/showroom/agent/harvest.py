@@ -61,7 +61,9 @@ DEFAULT_MODEL = "gpt-6-luna"
 """Model when ``OPENAI_HARVEST_MODEL`` is not set: the cheap tier for structured extraction."""
 LLM_TIMEOUT_S = 45.0
 BUDGET_S = 100.0
-"""Target for the whole harvest; the repair call runs only if a full model timeout still fits."""
+"""Time for the whole harvest, from the start of the download: see :func:`harvest_directory`."""
+PREVIEW_S = 10.0
+"""Time that must be left to draw the preview (about 1 to 3 s); with less, the draft has none."""
 MAX_DOC_CHARS = 60_000
 """Text of all harvested docs together. It bounds the prompt and the stored documents, which go
 back in the submission response (Vercel: 4.5 MB)."""
@@ -288,11 +290,14 @@ def harvest_directory(
     :param sha: Commit of the download, stored with the result.
     :param llm: Model client; default: the shared OpenAI client with ``OPENAI_HARVEST_MODEL``.
     :param deadline: ``time.monotonic()`` value by which the harvest should end; default: now
-        plus :data:`BUDGET_S`.
+        plus :data:`BUDGET_S`. No model call starts after it and each call ends by it; the
+        author lookup and the preview run only if their time still fits before it.
     :param find_authors: Returns the GitHub authors for the draft; called only when the
         model fills the draft. Default: no authors.
     :raises HarvestError: If the folder has no docs, or the model is unavailable or gives no draft.
     """
+    if deadline is None:
+        deadline = time.monotonic() + BUDGET_S
     manifest_text, manifest_problems = _read_manifest(repo_dir)
     if manifest_text is not None and not manifest_problems:
         try:
@@ -304,7 +309,8 @@ def harvest_directory(
             assets = [
                 AssetFile.from_file(path, file) for path, file in dict(extracted.assets).items()
             ]
-            manifest, assets = _with_preview(extracted.manifest.model_dump(mode="json"), assets)
+            manifest = extracted.manifest.model_dump(mode="json")
+            manifest, assets = _with_preview(manifest, assets, deadline)
             documents, diagrams = _within_budget(manifest, extracted.documents, extracted.diagrams)
             return HarvestResult(
                 manifest=manifest,
@@ -325,14 +331,17 @@ def harvest_directory(
     image_files = {image.path: repo_dir / image.path for image in images}
     image_files = image_files or {PLACEHOLDER.name: PLACEHOLDER}
     image_paths = list(image_files)
-    authors = find_authors() if find_authors else []
+    # The lookup takes up to AUTHORS_BUDGET_S: only if a full model call still fits after it.
+    authors = []
+    if find_authors and deadline - time.monotonic() >= AUTHORS_BUDGET_S + LLM_TIMEOUT_S:
+        authors = find_authors()
     prompt = _prompt(ref, documents, images, _manifest_note(manifest_text, manifest_problems))
     finish = functools.partial(
         _finish, ref=ref, documents=documents, images=image_paths, authors=authors
     )
-    manifest = asyncio.run(_ask(llm, prompt, finish, deadline or time.monotonic() + BUDGET_S))
+    manifest = asyncio.run(_ask(llm, prompt, finish, deadline))
     assets = [AssetFile.from_file(path, file) for path, file in image_files.items()]
-    manifest, assets = _with_preview(manifest, assets)
+    manifest, assets = _with_preview(manifest, assets, deadline)
     documents, diagrams = _within_budget(manifest, documents, _collect_diagrams(repo_dir))
     return HarvestResult(
         manifest=manifest, documents=documents, diagrams=diagrams, assets=assets, commit_sha=sha
@@ -426,11 +435,17 @@ async def _rounds(llm: LLMClient, prompt: str, finish: Finish, deadline: float) 
     ]
     best: tuple[int, dict] | None = None
     for attempt in range(2):  # the draft call and at most one repair call
-        if attempt and deadline - time.monotonic() < LLM_TIMEOUT_S:
+        left = deadline - time.monotonic()
+        if attempt and left < LLM_TIMEOUT_S:
             log.info("Harvest: no time left for a repair call")
             break
+        if left <= 0:  # reading the repository used up the time
+            raise HarvestError(
+                "Reading the repository took too long, so no time was left for the AI. "
+                "Please try again later."
+            )
         try:
-            async with asyncio.timeout(LLM_TIMEOUT_S):
+            async with asyncio.timeout(min(LLM_TIMEOUT_S, left)):
                 calls = [
                     item
                     async for item in llm.stream(transcript, tools)
@@ -470,9 +485,7 @@ async def _rounds(llm: LLMClient, prompt: str, finish: Finish, deadline: float) 
 def _model_error(exc: Exception) -> HarvestError:
     """A message for the team. Details stay in the log: API errors can quote parts of the key."""
     if isinstance(exc, TimeoutError):
-        return HarvestError(
-            f"The AI did not answer within {LLM_TIMEOUT_S:.0f} seconds. Please try again later."
-        )
+        return HarvestError("The AI did not answer in time. Please try again later.")
     return HarvestError(
         f"The AI service is not available right now ({type(exc).__name__}). Please try again later."
     )
@@ -732,14 +745,20 @@ def _collect_diagrams(repo_dir: Path) -> list[Diagram]:
     return diagrams[:MAX_DIAGRAMS_TOTAL]
 
 
-def _with_preview(manifest: dict, assets: list[AssetFile]) -> tuple[dict, list[AssetFile]]:
-    """Add the procedural planet of :mod:`.preview` as the draft's preview (about 3 s).
+def _with_preview(
+    manifest: dict, assets: list[AssetFile], deadline: float
+) -> tuple[dict, list[AssetFile]]:
+    """Add the procedural planet of :mod:`.preview` as the draft's preview (about 1 to 3 s).
 
-    Only if the manifest has no preview and no image of the repository uses
-    :data:`PREVIEW_PATH`. The preview is decoration: if drawing it fails, or its GIF is over
-    :data:`~.preview.MAX_GIF_BYTES`, the draft stays without one.
+    Only if the manifest has no preview, no image of the repository uses :data:`PREVIEW_PATH`,
+    and at least :data:`PREVIEW_S` is left before ``deadline``. The preview is decoration: if
+    drawing it fails, or its GIF is over :data:`~.preview.MAX_GIF_BYTES`, the draft stays
+    without one.
     """
     if manifest.get("preview") or PREVIEW_PATH in {asset.path for asset in assets}:
+        return manifest, assets
+    if deadline - time.monotonic() < PREVIEW_S:
+        log.info("Harvest: no time left for the preview")
         return manifest, assets
     try:
         gif = procedural_preview(manifest["id"], manifest.get("topic")).gif

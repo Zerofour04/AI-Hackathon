@@ -4,6 +4,7 @@ import asyncio
 import functools
 import json
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -241,7 +242,7 @@ def test_problems_go_back_to_the_model_once(repo, fixed, problems):
             APIConnectionError(request=httpx2.Request("POST", "https://api.openai.com")),
             r"not available.*\(APIConnectionError\)",
         ),
-        (HANG, "did not answer within"),
+        (HANG, "did not answer in time"),
     ],
     ids=["failed-response", "connection", "timeout"],
 )
@@ -804,4 +805,53 @@ def test_repo_image_at_the_preview_path_is_kept(repo):
 
     (gif,) = [asset for asset in result.assets if asset.path == "preview.gif"]
     assert gif.content == b"GIF89a team image"
+    assert not result.manifest.get("preview")
+
+
+def test_no_model_call_starts_after_the_deadline(repo):
+    """A slow download can use up the time: then the model is not called at all."""
+    llm = FakeLLM(save(draft()))
+
+    with pytest.raises(HarvestError, match="no time was left"):
+        harvest_directory(repo, REF, llm=llm, deadline=time.monotonic() - 1)
+
+    assert llm.calls == []
+
+
+def test_model_call_gets_only_the_time_left(repo, monkeypatch):
+    """The first call ends at the deadline, not a full model timeout later."""
+    monkeypatch.setattr(harvest_module, "LLM_TIMEOUT_S", 5.0)
+    start = time.monotonic()
+
+    with pytest.raises(HarvestError, match="did not answer in time"):
+        harvest_directory(repo, REF, llm=FakeLLM(HANG), deadline=start + 0.5)
+
+    assert time.monotonic() - start < 3
+
+
+def test_authors_are_skipped_when_a_model_call_would_not_fit_after_them(repo):
+    """The author lookup (up to 20 s) runs only if a full model call still fits after it."""
+    looked_up = []
+
+    def find_authors():
+        looked_up.append(True)
+        return []
+
+    harvest_directory(
+        repo,
+        REF,
+        llm=FakeLLM(save(draft())),
+        deadline=time.monotonic() + 60,
+        find_authors=find_authors,
+    )
+
+    assert looked_up == []
+
+
+def test_preview_is_skipped_when_time_is_short(repo):
+    """The planet is decoration: it is not drawn when less than PREVIEW_S is left."""
+    deadline = time.monotonic() + 5
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())), deadline=deadline)
+
     assert not result.manifest.get("preview")
