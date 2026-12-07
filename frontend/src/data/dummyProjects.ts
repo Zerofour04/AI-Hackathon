@@ -2,7 +2,7 @@
  * Local sample data, so the showroom looks full without a backend.
  * Same shape as the backend manifest plus ShowcaseMeta.
  */
-import type { Manifest } from '../api/schemas'
+import type { Diagram, Manifest } from '../api/schemas'
 import type { Project, ShowcaseMeta } from './types'
 
 /** Extra data for prototypes that come from the backend, keyed by prototype id. */
@@ -11,7 +11,7 @@ export const META_FOR_API_PROTOTYPES: Record<string, ShowcaseMeta> = {
     topic: 'Finance',
     size: 'medium',
     challenges: 'Invoices come in dozens of layouts; tables often span several pages.',
-    learnings: 'Confidence scores per line item build more trust than a single overall score.',
+    learnings: ['Information extraction', 'OCR', 'LLM', 'Anomaly detection'],
     links: { repo: 'https://github.com/Zerofour04/AI-Hackathon/tree/main/prototypes/invoice-ai' },
     contacts: [{ name: 'Team Ledger', role: 'Prototype team', email: 'ledger-team@example.org' }],
   },
@@ -19,7 +19,7 @@ export const META_FOR_API_PROTOTYPES: Record<string, ShowcaseMeta> = {
     topic: 'AI',
     size: 'medium',
     challenges: 'Speaker separation in noisy recordings and long meetings.',
-    learnings: 'Users read action items first; the summary is secondary.',
+    learnings: ['Speech', 'Summarization', 'LLM', 'Information extraction'],
     links: { repo: 'https://github.com/Zerofour04/AI-Hackathon/tree/main/prototypes/meeting-notes' },
     contacts: [{ name: 'Team Minutes', role: 'Prototype team', email: 'minutes-team@example.org' }],
   },
@@ -29,6 +29,7 @@ export const META_FOR_API_PROTOTYPES: Record<string, ShowcaseMeta> = {
 export const DEFAULT_META: ShowcaseMeta = {
   topic: 'Other',
   size: 'medium',
+  learnings: [],
   links: {},
   contacts: [],
 }
@@ -66,7 +67,7 @@ function captured(
   }
 }
 
-export const DUMMY_PROJECTS: Project[] = [
+const DUMMY_BASE: Omit<Project, 'diagrams' | 'sourceUrl'>[] = [
   {
     origin: 'dummy',
     demos: [],
@@ -88,7 +89,7 @@ export const DUMMY_PROJECTS: Project[] = [
       topic: 'AI',
       size: 'large',
       challenges: 'Preventing made-up answers when the knowledge base has no article.',
-      learnings: 'Showing the source next to each sentence made agents trust the drafts.',
+      learnings: ['Agents', 'RAG', 'Chatbot', 'LLM'],
       links: { repo: 'https://github.com/example/support-copilot', company: 'https://example.org' },
       contacts: [
         { name: 'Lea Hoffmann', role: 'Product', email: 'lea@example.org' },
@@ -117,7 +118,7 @@ export const DUMMY_PROJECTS: Project[] = [
       topic: 'AI',
       size: 'small',
       challenges: 'Policies contradict each other across versions.',
-      learnings: 'Showing the policy date avoids most confusion.',
+      learnings: ['RAG', 'Semantic search', 'Chatbot'],
       links: { repo: 'https://github.com/example/policy-search' },
       contacts: [{ name: 'Mara Schulz', role: 'Developer', email: 'mara@example.org' }],
     },
@@ -143,7 +144,7 @@ export const DUMMY_PROJECTS: Project[] = [
       topic: 'Sustainability',
       size: 'large',
       challenges: 'Mapping free-text order lines to emission categories.',
-      learnings: 'A rough estimate today beats a perfect number next year.',
+      learnings: ['Classification', 'LLM', 'Data pipeline'],
       links: { repo: 'https://github.com/example/carbon-lens', company: 'https://example.org' },
       contacts: [{ name: 'Tim Becker', role: 'Data scientist', email: 'tim@example.org' }],
     },
@@ -169,7 +170,7 @@ export const DUMMY_PROJECTS: Project[] = [
       topic: 'Sustainability',
       size: 'medium',
       challenges: 'Forecast APIs are rate limited.',
-      learnings: 'People follow a nudge more often than a rule.',
+      learnings: ['Forecasting', 'IoT', 'Nudging'],
       links: { repo: 'https://github.com/example/energy-buddy' },
       contacts: [{ name: 'Nina Klein', role: 'Frontend', email: 'nina@example.org' }],
     },
@@ -194,6 +195,7 @@ export const DUMMY_PROJECTS: Project[] = [
     meta: {
       topic: 'Sustainability',
       size: 'small',
+      learnings: ['Graph', 'Optimization', 'Open data'],
       links: { repo: 'https://github.com/example/route-green' },
       contacts: [{ name: 'Ali Demir', role: 'Developer' }],
     },
@@ -219,12 +221,73 @@ export const DUMMY_PROJECTS: Project[] = [
       topic: 'Finance',
       size: 'small',
       challenges: 'Blurry phone photos of receipts.',
-      learnings: 'Explaining why an item is flagged matters more than flagging it.',
+      learnings: ['Computer vision', 'OCR', 'Automation'],
       links: { repo: 'https://github.com/example/expense-check' },
       contacts: [{ name: 'Sophie Wolf', role: 'Product', email: 'sophie@example.org' }],
     },
   },
 ]
+
+/** Sample Mermaid diagrams for some dummy projects, keyed by project id. */
+const DUMMY_DIAGRAMS: Record<string, Diagram[]> = {
+  'support-copilot': [
+    {
+      title: 'Architecture',
+      source_path: 'README.md',
+      mermaid: `flowchart LR
+    Ticket[Customer ticket] --> Inbox[Helpdesk inbox]
+    Inbox --> Retriever[Article retriever]
+    KB[(Knowledge base)] --> Retriever
+    Retriever --> LLM[LLM draft writer]
+    LLM --> Review{Agent reviews}
+    Review -->|edit| LLM
+    Review -->|send| Customer[Customer]`,
+    },
+    {
+      title: 'Ticket lifecycle',
+      source_path: 'docs/flow.md',
+      mermaid: `sequenceDiagram
+    participant C as Customer
+    participant H as Helpdesk
+    participant P as Copilot
+    participant A as Agent
+    C->>H: Opens ticket
+    H->>P: New ticket event
+    P->>P: Search knowledge base
+    P-->>A: Draft with sources
+    A->>C: Edited answer`,
+    },
+  ],
+  'carbon-lens': [
+    {
+      title: 'Data pipeline',
+      source_path: 'README.md',
+      mermaid: `flowchart TD
+    CSV[Order export CSV] --> Clean[Clean and normalise]
+    Clean --> Classify[LLM category mapping]
+    Factors[(Emission factors DE)] --> Calc[CO2 estimate per line]
+    Classify --> Calc
+    Calc --> Dash[Hotspot dashboard]`,
+    },
+  ],
+  'energy-buddy': [
+    {
+      title: 'Components',
+      source_path: 'README.md',
+      mermaid: `flowchart LR
+    API[Grid forecast API] --> Cache[(Forecast cache)]
+    Cache --> Planner[Green slot planner]
+    UI[Web app] --> Planner
+    Planner --> Report[Weekly savings report]`,
+    },
+  ],
+}
+
+export const DUMMY_PROJECTS: Project[] = DUMMY_BASE.map((p) => ({
+  ...p,
+  diagrams: DUMMY_DIAGRAMS[p.manifest.id] ?? [],
+  sourceUrl: p.meta.links.repo ?? null,
+}))
 
 /** Placeholder screen for dummy projects, as an SVG data URL. */
 export function placeholderScreen(title: string, stepNumber: number, accent: string): string {

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Command } from '../actions/commands'
 import type { Project } from '../data/types'
+import { MermaidDiagram } from '../diagrams/MermaidDiagram'
 
 interface Props {
   project: Project
@@ -10,7 +11,7 @@ interface Props {
 
 /** Facts about one project, readable in under five minutes. */
 export function DetailPanel({ project, color, run }: Props) {
-  const { manifest: m, meta } = project
+  const { manifest: m, meta, diagrams } = project
   return (
     <aside
       key={m.id}
@@ -56,27 +57,67 @@ export function DetailPanel({ project, color, run }: Props) {
 
         <Section title="Goal">{m.problem}</Section>
         <Section title="Challenges">{meta.challenges}</Section>
-        <Section title="Learnings">{meta.learnings}</Section>
+        <Section title="Learnings">
+          {meta.learnings.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {meta.learnings.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full border px-2.5 py-1 text-sm font-medium"
+                  style={{ borderColor: `${color}55`, background: `${color}14`, color }}
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          ) : undefined}
+        </Section>
+
+        {diagrams.length > 0 && (
+          <Section title="How it works">
+            <button
+              onClick={() => run({ type: 'showDiagram', id: m.id, index: 0 })}
+              className="group relative block w-full overflow-hidden rounded-xl border border-white/10 bg-space-950/60 p-3 text-left transition hover:border-white/25"
+              aria-label={`Open diagram: ${diagrams[0].title ?? 'Diagram'}`}
+            >
+              <MermaidDiagram source={diagrams[0].mermaid} accent={color} fit className="pointer-events-none h-44 w-full" />
+              <span className="absolute right-2 bottom-2 rounded-md bg-black/60 px-2 py-1 text-xs text-slate-200 opacity-0 transition group-hover:opacity-100">
+                Open full screen
+              </span>
+            </button>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {diagrams.map((d, i) => (
+                <button
+                  key={`${d.source_path}-${i}`}
+                  onClick={() => run({ type: 'showDiagram', id: m.id, index: i })}
+                  className="rounded-md bg-white/5 px-2 py-0.5 text-sm text-slate-300 hover:bg-white/10 hover:text-white"
+                >
+                  {d.title ?? `Diagram ${i + 1}`}
+                </button>
+              ))}
+            </div>
+          </Section>
+        )}
 
         <Section title="What it can't do yet">
-          <ul className="space-y-1.5">
+          {m.limits.length > 0 && <ul className="space-y-1.5">
             {m.limits.map((limit) => (
               <li key={limit} className="flex gap-2">
                 <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
                 {limit}
               </li>
             ))}
-          </ul>
+          </ul>}
         </Section>
 
         <Section title="Made for">
-          <div className="flex flex-wrap gap-1.5">
+          {m.audience.length > 0 && <div className="flex flex-wrap gap-1.5">
             {m.audience.map((a) => (
               <span key={a} className="rounded-md bg-white/5 px-2 py-0.5 text-sm text-slate-300">
                 {a}
               </span>
             ))}
-          </div>
+          </div>}
         </Section>
 
         {(meta.links.repo || meta.links.company) && (
@@ -115,12 +156,14 @@ export function DetailPanel({ project, color, run }: Props) {
   )
 }
 
+/** A titled block; renders nothing when there is no content (scanned data is often incomplete). */
 function Section({ title, children }: { title: string; children: ReactNode }) {
+  if (children === undefined || children === null || children === false || children === '') return null
   return (
     <section className="mt-6">
       <h3 className="mb-2 text-xs font-semibold tracking-[0.14em] text-slate-400 uppercase">{title}</h3>
       <div className="text-[15px] leading-relaxed text-slate-200">
-        {children ?? <span className="text-slate-500 italic">Not provided yet.</span>}
+        {children}
       </div>
     </section>
   )

@@ -25,7 +25,7 @@ function matchesSearch(project: Project, search: string) {
   const q = search.trim().toLowerCase()
   if (!q) return true
   const m = project.manifest
-  return [m.name, m.one_liner, m.problem, project.meta.topic, m.team.name]
+  return [m.name, m.one_liner, m.problem, project.meta.topic, m.team.name, ...project.meta.learnings]
     .some((field) => field.toLowerCase().includes(q))
 }
 

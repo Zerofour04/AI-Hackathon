@@ -26,8 +26,9 @@ const GREETING: Message = {
 
 function suggestionsFor(state: ShowroomState, projects: Project[]): string[] {
   const current = projects.find((p) => p.manifest.id === (state.tour?.projectId ?? state.selectedId))
-  if (state.tour && current) return ['Next step', 'What can it not do yet?', 'Show all projects']
-  if (current) return [`Show me the ${current.manifest.name} demo`, 'What are the limits?', 'Show all projects']
+  const diagram = current && current.diagrams.length > 0 ? ['How does it work?'] : []
+  if (state.tour && current) return ['Next step', ...diagram, 'What can it not do yet?']
+  if (current) return [`Show me the ${current.manifest.name} demo`, ...diagram, 'What are the limits?']
   return ['Which projects are about AI?', 'Show me sustainability projects', 'Show all projects']
 }
 

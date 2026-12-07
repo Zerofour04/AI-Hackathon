@@ -22,6 +22,13 @@ export type Command =
   | { type: 'showStep'; stepId: string }
   /** Agent tool highlight_anchor: highlight an element of the running live demo. */
   | { type: 'highlightAnchor'; anchorId: string }
+  /**
+   * Agent tool show_diagram (proposed): open a Mermaid diagram of a project full screen.
+   * `index` is the position in the project's diagram list (context bundle order).
+   * Without `id`: the project of the running tour, else the selected project.
+   */
+  | { type: 'showDiagram'; id?: string; index: number }
+  | { type: 'closeDiagram' }
 
 export interface TourState {
   projectId: string
@@ -35,6 +42,8 @@ export interface ShowroomState {
   topicFilter: string | null
   search: string
   tour: TourState | null
+  /** Open diagram viewer. */
+  diagram: { projectId: string; index: number } | null
 }
 
 export const INITIAL_STATE: ShowroomState = {
@@ -43,10 +52,14 @@ export const INITIAL_STATE: ShowroomState = {
   topicFilter: null,
   search: '',
   tour: null,
+  diagram: null,
 }
 
 const findProject = (projects: Project[], id: string) =>
   projects.find((p) => p.manifest.id === id)
+
+/** The project a command without explicit id refers to: running tour first, then the selection. */
+const currentProjectId = (state: ShowroomState) => state.tour?.projectId ?? state.selectedId
 
 /** Returns the command if every id in it is known, otherwise null. */
 export function guardCommand(
@@ -91,8 +104,18 @@ export function guardCommand(
       return tourProject.manifest.anchors.some((a) => a.id === cmd.anchorId)
         ? cmd
         : reject(`unknown anchor "${cmd.anchorId}"`)
+    case 'showDiagram': {
+      const id = cmd.id ?? currentProjectId(state)
+      const project = id ? findProject(projects, id) : undefined
+      if (!project) return reject(id ? `unknown project "${id}"` : 'no project open')
+      if (!Number.isInteger(cmd.index) || !project.diagrams[cmd.index]) {
+        return reject(`project "${id}" has no diagram ${cmd.index}`)
+      }
+      return { ...cmd, id: project.manifest.id }
+    }
     case 'closeDetail':
     case 'endTour':
+    case 'closeDiagram':
       return cmd
   }
 }
@@ -115,9 +138,9 @@ export function applyCommand(
       return { ...state, topicFilter: cmd.topic, selectedId: keep ? state.selectedId : null }
     }
     case 'openDetail':
-      return { ...state, selectedId: cmd.id, tour: null }
+      return { ...state, selectedId: cmd.id, tour: null, diagram: null }
     case 'closeDetail':
-      return { ...state, selectedId: null }
+      return { ...state, selectedId: null, diagram: null }
     case 'startTour': {
       const steps = findProject(projects, cmd.id)?.manifest.steps ?? []
       const stepIndex = Math.max(0, steps.findIndex((s) => s.id === cmd.stepId))
@@ -125,10 +148,11 @@ export function applyCommand(
         ...state,
         selectedId: cmd.id,
         tour: { projectId: cmd.id, stepIndex, anchorId: null },
+        diagram: null,
       }
     }
     case 'endTour':
-      return { ...state, tour: null }
+      return { ...state, tour: null, diagram: null }
     case 'showStep': {
       if (!state.tour) return state
       const steps = findProject(projects, state.tour.projectId)?.manifest.steps ?? []
@@ -137,5 +161,18 @@ export function applyCommand(
     }
     case 'highlightAnchor':
       return state.tour ? { ...state, tour: { ...state.tour, anchorId: cmd.anchorId } } : state
+    case 'showDiagram': {
+      // The guard has filled in the id. Outside a tour, also select the project,
+      // so its details are open behind the viewer.
+      const projectId = cmd.id ?? currentProjectId(state)
+      if (!projectId) return state
+      return {
+        ...state,
+        selectedId: state.tour ? state.selectedId : projectId,
+        diagram: { projectId, index: cmd.index },
+      }
+    }
+    case 'closeDiagram':
+      return { ...state, diagram: null }
   }
 }

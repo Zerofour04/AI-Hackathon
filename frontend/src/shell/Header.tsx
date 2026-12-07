@@ -7,9 +7,10 @@ interface Props {
   run: (...commands: Command[]) => void
   setSearch: (query: string) => void
   backendOnline: boolean
+  onAddPrototype: () => void
 }
 
-export function Header({ topics, state, run, setSearch, backendOnline }: Props) {
+export function Header({ topics, state, run, setSearch, backendOnline, onAddPrototype }: Props) {
   const inTour = state.tour !== null
   return (
     <header className="relative z-20 flex items-center gap-6 border-b border-white/10 bg-space-900/80 px-6 py-3 backdrop-blur">
@@ -59,6 +60,13 @@ export function Header({ topics, state, run, setSearch, backendOnline }: Props) 
           Offline: sample data
         </span>
       )}
+
+      <button
+        onClick={onAddPrototype}
+        className="flex shrink-0 items-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-500/15 px-4 py-1.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/25"
+      >
+        <span className="text-base leading-none">+</span> Add prototype
+      </button>
     </header>
   )
 }

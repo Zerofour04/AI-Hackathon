@@ -93,6 +93,36 @@ body {
   }
 }
 
+/* --- Mermaid diagrams --------------------------------------------------------- */
+
+.mermaid-diagram svg {
+  display: block;
+  margin: 0 auto;
+  height: auto;
+}
+
+/* Fill the container; the SVG's viewBox keeps the aspect ratio. */
+.mermaid-fit svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+}
+
+.mermaid-diagram .node rect,
+.mermaid-diagram .node polygon,
+.mermaid-diagram .node circle,
+.mermaid-diagram .node path,
+.mermaid-diagram .actor {
+  stroke: var(--diagram-accent) !important;
+  stroke-width: 1.5px !important;
+}
+
+.mermaid-diagram .edgeLabel,
+.mermaid-diagram .edgeLabel p {
+  background-color: #0a0f1f !important;
+  color: #cbd5e1 !important;
+}
+
 /* Markdown in chat messages */
 .chat-markdown p + p,
 .chat-markdown p + ul,

@@ -1,4 +1,4 @@
-import type { DemoItem, Manifest } from '../api/schemas'
+import type { DemoItem, Diagram, Manifest } from '../api/schemas'
 
 export type ProjectSize = 'small' | 'medium' | 'large'
 
@@ -17,7 +17,8 @@ export interface ShowcaseMeta {
   topic: string
   size: ProjectSize
   challenges?: string
-  learnings?: string
+  /** Core technologies and themes as buzzwords, e.g. "Agents", "RAG", "Computer vision". */
+  learnings: string[]
   links: { repo?: string; company?: string }
   contacts: Contact[]
 }
@@ -26,6 +27,10 @@ export interface Project {
   manifest: Manifest
   meta: ShowcaseMeta
   demos: DemoItem[]
+  /** Mermaid diagrams (architecture, flows) from the project's docs. */
+  diagrams: Diagram[]
+  /** GitHub URL the project was scanned from; used to detect duplicate submissions. */
+  sourceUrl: string | null
   /** 'api': from the backend; 'dummy': local sample data, no backend calls. */
   origin: 'api' | 'dummy'
 }

@@ -75,6 +75,14 @@ export const DemoItemSchema = z.object({
   position: z.number(),
 })
 
+/** A Mermaid diagram the backend extracted from the prototype's Markdown docs. */
+export const DiagramSchema = z.object({
+  title: z.string().nullish(),
+  source_path: z.string(),
+  mermaid: z.string(),
+})
+
+export type Diagram = z.infer<typeof DiagramSchema>
 export type Region = z.infer<typeof RegionSchema>
 export type Step = z.infer<typeof StepSchema>
 export type Manifest = z.infer<typeof ManifestSchema>

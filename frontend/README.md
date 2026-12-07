@@ -17,11 +17,13 @@ Without a running backend, the showroom shows the local sample projects only
 | Folder | Content |
 |---|---|
 | `api/` | zod schemas mirroring the backend models, fetch helpers, event logging |
-| `data/` | `useProjects` (backend prototypes + sample projects), frontend-only metadata (topic, size, challenges, learnings, links, contacts) |
+| `data/` | `useProjects` (backend prototypes + sample projects), frontend-only metadata (topic, size, challenges, learnings, links, contacts), `learningTags.ts`: fixed buzzword list with aliases |
+| `submit/` | "Add prototype" dialog: GitHub link check and duplicate detection (submitting is simulated for now) |
 | `actions/` | `Command` type, `guardCommand` (drops unknown ids), `applyCommand`, `useShowroom` |
 | `space/` | SpaceView: one sun per topic, projects as orbiting planets, starfield |
 | `shell/` | Layout, header (search, topic chips), detail panel |
 | `demo/` | TourView: captured screenshots with regions, live iframe |
+| `diagrams/` | `MermaidDiagram` (Mermaid text → SVG, lazy-loaded), `DiagramViewer` (full screen, zoom, pan, source) |
 | `chat/` | Chat panel and `sendMessage(text, context) -> { text, commands }` (keyword fake for now) |
 
 ## Commands
@@ -36,6 +38,10 @@ Agent replies and UI clicks use the same handler: `run(...commands)`.
 | `startTour(id, stepId?)` / `endTour` | Open the tour of a project |
 | `showStep(stepId)` | Agent tool `show_step` |
 | `highlightAnchor(anchorId)` | Agent tool `highlight_anchor` (live demo, via the bridge) |
+| `showDiagram(index, id?)` / `closeDiagram` | Open a Mermaid diagram full screen; proposed agent tool `show_diagram` |
+
+Agent actions from the backend (`show_step`, `highlight_anchor`, `show_diagram`,
+`recommend_prototypes`) are converted to commands in `actions/agentActions.ts`.
 
 Every command passes `guardCommand` first: ids that are not in the loaded data or the
 project's manifest are dropped and logged.

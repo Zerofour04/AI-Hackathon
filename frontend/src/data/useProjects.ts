@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { assetUrl, fetchDemos, fetchManifest, fetchPrototypes } from '../api/client'
+import { assetUrl, fetchDemos, fetchDiagrams, fetchManifest, fetchPrototypes } from '../api/client'
 import type { Step } from '../api/schemas'
 import {
   DEFAULT_META,
@@ -7,6 +7,7 @@ import {
   META_FOR_API_PROTOTYPES,
   placeholderScreen,
 } from './dummyProjects'
+import { normalizeLearnings } from './learningTags'
 import type { Project } from './types'
 
 /** Show the local sample projects next to the ones from the backend. */
@@ -33,15 +34,18 @@ async function loadApiProjects(): Promise<Project[]> {
   const summaries = await fetchPrototypes()
   return Promise.all(
     summaries.map(async (summary) => {
-      const [manifest, demos] = await Promise.all([
+      const [manifest, demos, diagrams] = await Promise.all([
         fetchManifest(summary.id),
         fetchDemos(summary.id).catch(() => []),
+        fetchDiagrams(summary.id).catch(() => []),
       ])
       const meta = META_FOR_API_PROTOTYPES[summary.id] ?? DEFAULT_META
       const repo = meta.links.repo ?? summary.source.url ?? undefined
       return {
         manifest,
         demos,
+        diagrams,
+        sourceUrl: summary.source.url ?? null,
         meta: { ...meta, links: { ...meta.links, repo } },
         origin: 'api' as const,
       }
@@ -73,7 +77,11 @@ export function useProjects(): ProjectData {
     const dummies = INCLUDE_DUMMY_PROJECTS
       ? DUMMY_PROJECTS.filter((p) => !apiIds.has(p.manifest.id))
       : []
-    const projects = [...apiProjects, ...dummies]
+    // Buzzwords from any source are mapped onto the fixed tag list.
+    const projects = [...apiProjects, ...dummies].map((p) => ({
+      ...p,
+      meta: { ...p.meta, learnings: normalizeLearnings(p.meta.learnings) },
+    }))
     const topics = [...new Set(projects.map((p) => p.meta.topic))]
       .sort((a, b) => a.localeCompare(b))
       .map((name, i) => ({ name, color: TOPIC_PALETTE[i % TOPIC_PALETTE.length] }))

@@ -1,6 +1,8 @@
 /** Thin fetch wrappers around the backend API. All routes live under /api. */
 import { z } from 'zod'
 import {
+  DiagramSchema,
+  type Diagram,
   DemoItemSchema,
   ManifestSchema,
   PrototypeSummarySchema,
@@ -24,7 +26,14 @@ export const fetchManifest = (id: string): Promise<Manifest> =>
 export const fetchDemos = (id: string): Promise<DemoItem[]> =>
   getJson(`/prototypes/${encodeURIComponent(id)}/demos`, z.array(DemoItemSchema))
 
-export const assetUrl = (prototypeId: string, path: string): string =>
+/** Mermaid diagrams from the context bundle (the rest of the bundle is for the agent). */
+export const fetchDiagrams = (id: string): Promise<Diagram[]> =>
+  getJson(
+    `/prototypes/${encodeURIComponent(id)}/context`,
+    z.object({ diagrams: z.array(DiagramSchema) }).transform((bundle) => bundle.diagrams),
+  )
+
+export const assetUrl =(prototypeId: string, path: string): string =>
   `/api/assets/${encodeURIComponent(prototypeId)}/${path}`
 
 export type EventType =
