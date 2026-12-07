@@ -16,8 +16,12 @@ export const CommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('closeDetail') }),
   z.object({ type: z.literal('startTour'), id: z.string(), stepId: z.string().optional() }),
   z.object({ type: z.literal('endTour') }),
-  z.object({ type: z.literal('showStep'), stepId: z.string() }),
-  z.object({ type: z.literal('highlightAnchor'), anchorId: z.string() }),
+  z.object({ type: z.literal('showStep'), id: z.string().optional(), stepId: z.string() }),
+  z.object({
+    type: z.literal('highlightAnchor'),
+    id: z.string().optional(),
+    anchorId: z.string(),
+  }),
   z.object({
     type: z.literal('showDiagram'),
     id: z.string().optional(),

@@ -70,11 +70,13 @@ class EndTour(_Command):
 
 class ShowStep(_Command):
     type: Literal["showStep"]
+    id: str | None = None  # the project whose tour it is for; defaults to the active project
     stepId: str
 
 
 class HighlightAnchor(_Command):
     type: Literal["highlightAnchor"]
+    id: str | None = None  # as in ShowStep
     anchorId: str
 
 
@@ -137,7 +139,7 @@ class CommandGuard:
         self.topics = {entry.topic.casefold(): entry.topic for entry in catalog if entry.topic}
         self.manifests = manifests
         self.diagram_counts = diagram_counts
-        # The project that showStep, highlightAnchor and showDiagram refer to.
+        # The project that showStep, highlightAnchor and showDiagram refer to if they name none.
         self.active = open_project
 
     def check(self, raw: Any) -> dict | None:
@@ -164,11 +166,11 @@ class CommandGuard:
                 if pid not in self.ids or (step and step not in self._steps(pid)):
                     return None
                 self.active = pid
-            case ShowStep(stepId=step):
-                if step not in self._steps(self.active):
+            case ShowStep(id=pid, stepId=step):
+                if step not in self._steps(pid or self.active):
                     return None
-            case HighlightAnchor(anchorId=anchor):
-                manifest = self.manifests.get(self.active or "")
+            case HighlightAnchor(id=pid, anchorId=anchor):
+                manifest = self.manifests.get(pid or self.active or "")
                 if not manifest or anchor not in {a.id for a in manifest.anchors}:
                     return None
             case ShowDiagram(id=pid, index=index):

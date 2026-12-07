@@ -21,7 +21,7 @@ async def honest_agent(messages, catalog, bundle, demo_state, memory):
         yield TextDelta("Only German and English invoices are supported.")
     elif "costs" in q:
         yield TextDelta("Here are the costs.")
-        yield {"type": "highlightAnchor", "anchorId": "cost-summary"}
+        yield {"type": "highlightAnchor", "id": "invoice-ai", "anchorId": "cost-summary"}
     elif "accurate" in q:
         yield TextDelta("94% of line items on the team's test set.")
     elif "production" in q:

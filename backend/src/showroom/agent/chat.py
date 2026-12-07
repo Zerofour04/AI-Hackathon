@@ -136,7 +136,9 @@ def to_wire(tool: str, args: dict, open_project: str | None = None) -> dict:
     :param tool: Tool name.
     :param args: Checked arguments.
     :param open_project: ID of the open project. ``showDiagram`` names it, because the route
-        moves its active project on ``openDetail`` and ``startTour``.
+        moves its active project on ``openDetail`` and ``startTour``. ``showStep`` and
+        ``highlightAnchor`` name it, so that the frontend can drop them if the visitor has moved
+        on to another project's tour before they arrive.
     :raises ValueError: If the tool has no UI command.
     """
     match tool:
@@ -152,9 +154,9 @@ def to_wire(tool: str, args: dict, open_project: str | None = None) -> dict:
                 command["stepId"] = args["step_id"]
             return command
         case "show_step":
-            return {"type": "showStep", "stepId": args["step_id"]}
+            return {"type": "showStep", "id": open_project, "stepId": args["step_id"]}
         case "highlight_anchor":
-            return {"type": "highlightAnchor", "anchorId": args["anchor_id"]}
+            return {"type": "highlightAnchor", "id": open_project, "anchorId": args["anchor_id"]}
         case "show_diagram":
             return {"type": "showDiagram", "id": open_project, "index": args["diagram_index"]}
         case "close_diagram":
@@ -186,6 +188,7 @@ def check_tool_call(
     catalog: list[CatalogEntry],
     bundle: ContextBundle | None,
     tour: str | None = None,
+    shown: str | None = None,
 ) -> None:
     """Accept a tool call only if every ID in it is in the allow-lists.
 
@@ -195,6 +198,8 @@ def check_tool_call(
     :param bundle: The open project: allow-list for step and anchor IDs and diagram indices.
     :param tour: ID of the project whose tour runs, if any. The frontend runs ``showStep`` and
         ``highlightAnchor`` only during a tour, and the agent knows only the open project's steps.
+    :param shown: ID of the project that the UI shows. If it is set and ``bundle`` is ``None``,
+        the data of that project could not be read.
     :raises ToolError: If the call is rejected.
     """
     projects = {entry.id for entry in catalog}
@@ -220,6 +225,8 @@ def check_tool_call(
         case "show_step" | "highlight_anchor" | "show_diagram" | "get_prototype_info" if (
             manifest is None
         ):
+            if shown is not None:
+                raise ToolError(f"the details of {shown} cannot be read now")
             raise ToolError("no project is open")
         case "show_step" | "highlight_anchor" if tour != manifest.id:
             raise ToolError(
@@ -302,44 +309,49 @@ def _tour_after(command: dict, tour: str | None) -> str | None:
     return tour
 
 
-def _active_after(
-    command: dict, active: str | None, tour: str | None, topics: dict[str, str | None]
+def _selected_after(
+    command: dict, selected: str | None, topics: dict[str, str | None]
 ) -> str | None:
-    """Return the project that the UI shows after the frontend applies ``command``.
+    """Return the selected project after the frontend applies ``command`` (``commands.ts``).
 
-    As in ``commands.ts``: the project of the running tour, else the selected one. A highlight or
-    a filter that leaves the selected project out closes its detail.
+    The UI shows the project of the running tour, else the selected one. A highlight or a filter
+    that leaves the selected project out clears the selection, also during a tour: the tour's
+    project stays on screen until the tour ends.
 
     :param command: The accepted command.
-    :param active: The project that the UI showed before ``command``.
-    :param tour: The project whose tour runs after ``command`` (:func:`_tour_after`).
+    :param selected: The selected project before ``command``.
     :param topics: The topic of each catalog project.
     """
     match command["type"]:
         case "openDetail" | "startTour":
             return command["id"]
         case "closeDetail":
-            return tour
-        case "highlight" if command["ids"] and active not in command["ids"]:
-            return tour
-        case "filter" if command["topic"] is not None and command["topic"] != topics.get(active):
-            return tour
-    return active
+            return None
+        case "highlight" if command["ids"] and selected not in command["ids"]:
+            return None
+        case "filter" if command["topic"] is not None and command["topic"] != topics.get(selected):
+            return None
+    return selected
 
 
 def _run_tool(
-    call: ToolCall, catalog: list[CatalogEntry], bundle: ContextBundle | None, tour: str | None
+    call: ToolCall,
+    catalog: list[CatalogEntry],
+    shown: str | None,
+    bundle: ContextBundle | None,
+    tour: str | None,
 ) -> tuple[dict | None, str]:
     """Check and run one tool call (parameters: see :func:`check_tool_call`).
 
-    :param bundle: The project that the UI shows now: the request's, or one opened in this turn.
+    :param shown: The project that the UI shows now: the request's, or one opened in this turn.
+    :param bundle: The data of ``shown``.
     :returns: The UI command (``None`` if rejected or read-only) and the result for the model.
     """
     try:
         args = json.loads(call.arguments or "{}")
         if not isinstance(args, dict):
             raise ToolError("arguments must be a JSON object")
-        check_tool_call(call.name, args, catalog, bundle, tour)
+        check_tool_call(call.name, args, catalog, bundle, tour, shown)
         if call.name == "get_prototype_info":
             facts = json.dumps(prototype_facts(bundle), ensure_ascii=False)
             return None, _cut(facts, FACTS_CHARS)
@@ -412,7 +424,7 @@ def diagram_list(bundle: ContextBundle) -> list[dict]:
 def _opened(bundle: ContextBundle | None) -> str:
     """Return the result of a call that opened a project that was not open: its diagram list."""
     if bundle is None:
-        return "ok"
+        return "ok; its details cannot be read now"
     if not bundle.diagrams:
         return "ok; the project has no diagrams"
     return "ok; its diagrams: " + json.dumps(diagram_list(bundle), ensure_ascii=False)
@@ -543,9 +555,11 @@ async def run_agent(
         *chat,
     ]
     deadline = asyncio.get_running_loop().time() + TURN_SECONDS
+    # The UI state as in commands.ts. The request does not say whether a highlight or a filter
+    # cleared the selection during a tour: the open project counts as selected.
     tour = bundle.manifest.id if _current_step(bundle, demo_state) else None
-    active = bundle.manifest.id if bundle else None
-    bundles = {active: bundle} if bundle else {}  # the projects whose data this turn has
+    selected = bundle.manifest.id if bundle else None
+    bundles = {selected: bundle} if bundle else {}  # the projects whose data this turn has
     topics = {entry.id: entry.topic for entry in catalog}
     separator = ""  # keeps the texts of two rounds apart
     for round_ in range(MAX_TOOL_ROUNDS + 1):
@@ -554,17 +568,19 @@ async def run_agent(
         reply = llm.stream(transcript, TOOLS, allow_tools=round_ < MAX_TOOL_ROUNDS)
         async for item in _until(deadline, reply):
             if isinstance(item, ToolCall):
-                command, output = _run_tool(item, catalog, bundles.get(active), tour)
+                shown = tour or selected  # the project that the UI shows (currentProjectId)
+                command, output = _run_tool(item, catalog, shown, bundles.get(shown), tour)
                 if command:
                     tour = _tour_after(command, tour)
-                    active = _active_after(command, active, tour, topics)
+                    selected = _selected_after(command, selected, topics)
+                    shown = tour or selected
                     yield command
-                    if active is not None and active not in bundles:
+                    if shown is not None and shown not in bundles:
                         # The view switched to another project: read its data, so that its
                         # diagrams, facts, steps and anchors work in this turn.
                         async with asyncio.timeout_at(deadline):
-                            bundles[active] = await asyncio.to_thread(bundle_of, active)
-                        output = _opened(bundles[active])
+                            bundles[shown] = await asyncio.to_thread(bundle_of, shown)
+                        output = _opened(bundles[shown])
                 results.append(llm.tool_result(item, output))
             elif item:
                 yield TextDelta(separator + item)
