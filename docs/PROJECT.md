@@ -200,13 +200,14 @@ each model request has a 30 s timeout, 1 retry and at most 8,000 output tokens.
 
 ### Honesty rules (system prompt)
 
-- Answer only from manifest, README, FAQ and memory. If the answer is not there, say so and offer a handover to the team.
-- When a question touches a listed limit, state the limit explicitly.
+- Answer only from manifest, README, FAQ and memory. If the answer is not there, say so explicitly ("X is not covered in the documentation") and offer a handover to the team.
+- When a question touches a listed limit, state the limit explicitly. Use the words of the manifest and the docs for limits and facts (e.g. "not supported", "deleted").
+- In a negative answer, do not repeat the asked-about claim as a sentence.
 - Never describe the prototype as a finished product.
 
 ### LLM provider
 
-The tool-calling agent sits behind a small `LLMClient` interface (`backend/src/showroom/agent/llm.py`) so the provider can be swapped. Default: the OpenAI Responses API with streamed tool calls; model from `OPENAI_CHAT_MODEL` (default `gpt-6.2-sol`), key from `OPENAI_API_KEY`. `POST /api/chat` uses this agent with `AGENT=showroom.agent.chat:run_agent` (§8); its optional keyword `llm` takes another `LLMClient`, e.g. a fake in tests. **Open question:** which LLMs are allowed at the hackathon.
+The tool-calling agent sits behind a small `LLMClient` interface (`backend/src/showroom/agent/llm.py`) so the provider can be swapped. Default: the OpenAI Responses API with streamed tool calls; model from `OPENAI_CHAT_MODEL` (default `gpt-6.2-sol`), key from `OPENAI_API_KEY` in the environment, else in `backend/.env`. `POST /api/chat` uses this agent with `AGENT=showroom.agent.chat:run_agent` (§8); its optional keyword `llm` takes another `LLMClient`, e.g. a fake in tests. **Open question:** which LLMs are allowed at the hackathon.
 
 ## 6. Visitor memory
 

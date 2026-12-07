@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from openai import AsyncOpenAI
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from ..config import BACKEND_DIR
 
 # OpenAI's recommended default for tool-calling agents (research report, read 2026-12-07).
 DEFAULT_MODEL = "gpt-6.2-sol"
@@ -18,6 +22,25 @@ DEFAULT_MODEL = "gpt-6.2-sol"
 REQUEST_TIMEOUT = 30.0  # seconds
 MAX_RETRIES = 1
 MAX_OUTPUT_TOKENS = 8_000  # per reply, reasoning tokens included
+ENV_FILE = BACKEND_DIR / ".env"  # the file that showroom.config.Settings reads too
+
+
+class _KeySettings(BaseSettings):
+    """Where :func:`openai_api_key` looks: the environment first, then :data:`ENV_FILE`."""
+
+    model_config = SettingsConfigDict(extra="ignore", env_ignore_empty=True)
+
+    openai_api_key: SecretStr | None = None
+
+
+def openai_api_key() -> SecretStr | None:
+    """Return ``OPENAI_API_KEY`` from the environment, else from ``backend/.env``, else None.
+
+    ``AsyncOpenAI()`` reads only the environment, but the team keeps local settings in
+    ``backend/.env``, as :class:`showroom.config.Settings` does. A :class:`~pydantic.SecretStr`
+    shows only asterisks in logs and reprs.
+    """
+    return _KeySettings(_env_file=ENV_FILE).openai_api_key
 
 
 @dataclass(frozen=True)
@@ -62,10 +85,10 @@ class OpenAIClient:
     """:class:`LLMClient` on the OpenAI Responses API.
 
     :param model: Model ID; default: env ``OPENAI_CHAT_MODEL``, else :data:`DEFAULT_MODEL`.
-    :param client: SDK client; default ``AsyncOpenAI`` with :data:`REQUEST_TIMEOUT` and
-        :data:`MAX_RETRIES`, which reads ``OPENAI_API_KEY``.
+    :param client: SDK client; default ``AsyncOpenAI`` with :data:`REQUEST_TIMEOUT`,
+        :data:`MAX_RETRIES` and the key of :func:`openai_api_key`.
     :param max_output_tokens: Cap of each reply, reasoning tokens included.
-    :raises openai.OpenAIError: If no client is given and ``OPENAI_API_KEY`` is not set.
+    :raises openai.OpenAIError: If no client is given and no key is found.
     """
 
     def __init__(
@@ -77,7 +100,14 @@ class OpenAIClient:
         """Pick the model and create the SDK client (parameters: see the class)."""
         self.model = model or os.environ.get("OPENAI_CHAT_MODEL") or DEFAULT_MODEL
         self.max_output_tokens = max_output_tokens
-        self._client = client or AsyncOpenAI(timeout=REQUEST_TIMEOUT, max_retries=MAX_RETRIES)
+        if client is None:
+            key = openai_api_key()
+            client = AsyncOpenAI(
+                api_key=key.get_secret_value() if key else None,
+                timeout=REQUEST_TIMEOUT,
+                max_retries=MAX_RETRIES,
+            )
+        self._client = client
 
     async def stream(
         self, transcript: list[Any], tools: list[dict], *, allow_tools: bool = True
