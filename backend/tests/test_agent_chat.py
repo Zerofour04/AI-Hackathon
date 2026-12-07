@@ -317,6 +317,49 @@ def test_show_diagram_follows_what_the_ui_shows(before, shown):
         assert llm.calls[1]["transcript"][-1]["output"] == "error: no project is open"
 
 
+def test_the_view_follows_the_ui_when_a_tour_ends():
+    """As in commands.ts: during Invoice AI's tour a highlight of Meeting Notes clears the
+    selection, but the tour keeps Invoice AI on screen; after end_tour no project is open."""
+    diagram = tool_call("show_diagram", diagram_index=0)
+    llm = FakeLLM(
+        [tool_call("highlight_projects", project_ids=["meeting-notes"]), diagram],
+        [tool_call("end_tour"), diagram],
+        ["Done."],
+    )
+    state = {"current_step": "upload"}
+
+    items = collect(messages=ask("Go on"), catalog=CATALOG, bundle=LIVE, demo_state=state, llm=llm)
+
+    assert [item for item in items if isinstance(item, dict)] == [
+        {"type": "highlight", "ids": ["meeting-notes"]},
+        {"type": "showDiagram", "id": "invoice-ai", "index": 0},
+        {"type": "endTour"},
+    ]
+    assert llm.calls[2]["transcript"][-1]["output"] == "error: no project is open"
+
+
+def test_a_project_without_data_gets_no_facts_or_diagram():
+    """If the data of the project that the view switched to cannot be read, fact and diagram
+    calls fail and say why; they never use the project that was open before."""
+    llm = FakeLLM(
+        [tool_call("open_project", project_id="meeting-notes")],
+        [tool_call("get_prototype_info"), tool_call("show_diagram", diagram_index=0)],
+        ["Sorry."],
+    )
+    question = ask("How does Notes work?")
+
+    items = collect(
+        messages=question, catalog=CATALOG, bundle=LIVE, llm=llm, bundle_of=lambda project_id: None
+    )
+
+    assert [item for item in items if isinstance(item, dict)] == [
+        {"type": "openDetail", "id": "meeting-notes"}
+    ]
+    assert llm.calls[1]["transcript"][-1]["output"] == "ok; its details cannot be read now"
+    error = "error: the details of meeting-notes cannot be read now"
+    assert [result["output"] for result in llm.calls[2]["transcript"][-2:]] == [error, error]
+
+
 def test_rejected_calls_log_no_arguments(caplog):
     """A rejected call logs a fixed code and a known tool name, never its arguments or error."""
     secret = "my IBAN is DE89 3704"
