@@ -35,6 +35,7 @@ from .memory import StoreMemoryStorage, VisitorMemory, stored_turns
 log = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 4  # tool rounds per turn; after them the model must answer in text
+TURN_SECONDS = 60  # wall-clock deadline of a turn; then it ends with an error
 MAX_MESSAGES = 20  # latest chat messages sent to the model
 DOC_CHARS = 6_000  # per document (README, FAQ, extra docs)
 DOCS_TOTAL_CHARS = 15_000
@@ -383,6 +384,23 @@ def build_instructions(
 # --- Agent loop -------------------------------------------------------------------------------
 
 
+async def _until(deadline: float, items: AsyncIterator) -> AsyncIterator:
+    """Yield from ``items`` until the event loop time ``deadline``.
+
+    Only the wait for the next item is in the timeout scope, never a ``yield``, so the timeout
+    cannot cancel the consumer while it handles an item.
+
+    :raises TimeoutError: If the deadline passes during a wait.
+    """
+    while True:
+        try:
+            async with asyncio.timeout_at(deadline):
+                item = await anext(items)
+        except StopAsyncIteration:
+            return
+        yield item
+
+
 async def run_agent(
     messages: list[ChatMessage],
     catalog: list[CatalogEntry],
@@ -407,17 +425,20 @@ async def run_agent(
     :raises openai.OpenAIError: If a model request fails.
     :raises RuntimeError: If the model reports a failed or incomplete response. Items already
         yielded stay valid; no tool call of that response runs.
+    :raises TimeoutError: If the turn takes longer than :data:`TURN_SECONDS`.
     """
     llm = llm or OpenAIClient()
     chat = [{"role": m.role, "content": m.content} for m in messages[-MAX_MESSAGES:]]
     instructions = build_instructions(catalog, bundle, demo_state, memory_text(memory))
     transcript = [{"role": "system", "content": instructions}, *chat]
+    deadline = asyncio.get_running_loop().time() + TURN_SECONDS
     tour = bundle.manifest.id if _current_step(bundle, demo_state) else None
     separator = ""  # keeps the texts of two rounds apart
     for round_ in range(MAX_TOOL_ROUNDS + 1):
         results = []
         wrote = False
-        async for item in llm.stream(transcript, TOOLS, allow_tools=round_ < MAX_TOOL_ROUNDS):
+        reply = llm.stream(transcript, TOOLS, allow_tools=round_ < MAX_TOOL_ROUNDS)
+        async for item in _until(deadline, reply):
             if isinstance(item, ToolCall):
                 command, output = _run_tool(item, catalog, bundle, tour)
                 if command:

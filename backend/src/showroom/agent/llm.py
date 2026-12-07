@@ -14,6 +14,11 @@ from openai import AsyncOpenAI
 # OpenAI's recommended default for tool-calling agents (research report, read 2026-12-07).
 DEFAULT_MODEL = "gpt-6.2-sol"
 
+# Bounds of one model request; the SDK defaults are a 600 s timeout and 2 retries.
+REQUEST_TIMEOUT = 30.0  # seconds
+MAX_RETRIES = 1
+MAX_OUTPUT_TOKENS = 8_000  # per reply, reasoning tokens included
+
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -57,14 +62,22 @@ class OpenAIClient:
     """:class:`LLMClient` on the OpenAI Responses API.
 
     :param model: Model ID; default: env ``OPENAI_CHAT_MODEL``, else :data:`DEFAULT_MODEL`.
-    :param client: SDK client; default ``AsyncOpenAI()``, which reads ``OPENAI_API_KEY``.
+    :param client: SDK client; default ``AsyncOpenAI`` with :data:`REQUEST_TIMEOUT` and
+        :data:`MAX_RETRIES`, which reads ``OPENAI_API_KEY``.
+    :param max_output_tokens: Cap of each reply, reasoning tokens included.
     :raises openai.OpenAIError: If no client is given and ``OPENAI_API_KEY`` is not set.
     """
 
-    def __init__(self, model: str | None = None, client: AsyncOpenAI | None = None) -> None:
+    def __init__(
+        self,
+        model: str | None = None,
+        client: AsyncOpenAI | None = None,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
+    ) -> None:
         """Pick the model and create the SDK client (parameters: see the class)."""
         self.model = model or os.environ.get("OPENAI_CHAT_MODEL") or DEFAULT_MODEL
-        self._client = client or AsyncOpenAI()
+        self.max_output_tokens = max_output_tokens
+        self._client = client or AsyncOpenAI(timeout=REQUEST_TIMEOUT, max_retries=MAX_RETRIES)
 
     async def stream(
         self, transcript: list[Any], tools: list[dict], *, allow_tools: bool = True
@@ -83,25 +96,31 @@ class OpenAIClient:
             input=transcript,
             tools=[{"type": "function", "strict": True, **spec} for spec in tools],
             tool_choice="auto" if allow_tools else "none",
+            max_output_tokens=self.max_output_tokens,
             stream=True,
         )
-        async for event in events:
-            if event.type == "response.output_text.delta":
-                yield event.delta
-            elif event.type == "response.completed":
-                transcript.extend(event.response.output)
-                for item in event.response.output:
-                    if item.type == "function_call":
-                        yield ToolCall(id=item.call_id, name=item.name, arguments=item.arguments)
-            elif event.type == "response.incomplete":  # its tool calls may be cut: run none
-                details = event.response.incomplete_details
-                reason = details.reason if details else "no reason given"
-                raise RuntimeError(f"OpenAI response incomplete: {reason}")
-            elif event.type == "response.failed":
-                error = event.response.error
-                raise RuntimeError(f"OpenAI response failed: {error.message if error else event}")
-            elif event.type == "error":
-                raise RuntimeError(f"OpenAI stream error: {event.message}")
+        async with events:  # also closes the HTTP stream when the deadline cancels it
+            async for event in events:
+                if event.type == "response.output_text.delta":
+                    yield event.delta
+                elif event.type == "response.completed":
+                    transcript.extend(event.response.output)
+                    for item in event.response.output:
+                        if item.type == "function_call":
+                            yield ToolCall(
+                                id=item.call_id, name=item.name, arguments=item.arguments
+                            )
+                elif event.type == "response.incomplete":  # its tool calls may be cut: run none
+                    details = event.response.incomplete_details
+                    reason = details.reason if details else "no reason given"
+                    raise RuntimeError(f"OpenAI response incomplete: {reason}")
+                elif event.type == "response.failed":
+                    error = event.response.error
+                    raise RuntimeError(
+                        f"OpenAI response failed: {error.message if error else event}"
+                    )
+                elif event.type == "error":
+                    raise RuntimeError(f"OpenAI stream error: {event.message}")
 
     def tool_result(self, call: ToolCall, output: str) -> dict:
         """Return a ``function_call_output`` item (see :meth:`LLMClient.tool_result`)."""

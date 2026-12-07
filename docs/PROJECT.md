@@ -193,7 +193,8 @@ The tools map to the frontend's commands (`showStep`, `highlightAnchor`, and for
 whose IDs are declared** (`guardCommand`), as a second check. The agent checks each tool call
 first: a call with an unknown id sends nothing, is logged, and returns an error to the model so
 that it can correct itself. A tour runs if `demo_state.current_step` names a step of the open
-prototype, or after `start_tour` in the same turn. At most 4 tool rounds per turn.
+prototype, or after `start_tour` in the same turn. A turn has at most 4 tool rounds and 60 s;
+each model request has a 30 s timeout, 1 retry and at most 8,000 output tokens.
 
 ### Honesty rules (system prompt)
 

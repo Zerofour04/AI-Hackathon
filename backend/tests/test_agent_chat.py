@@ -396,6 +396,40 @@ def mock_openai(*replies: bytes) -> tuple[OpenAIClient, list[dict]]:
     return OpenAIClient("test-model", AsyncOpenAI(api_key="test-key", http_client=http)), requests
 
 
+class StalledLLM(FakeLLM):
+    """A model that sends one text delta, then does not finish its reply in time."""
+
+    async def stream(self, transcript, tools, *, allow_tools=True):
+        """Send a delta, then wait two seconds before the next one."""
+        yield "Let me look."
+        await asyncio.sleep(2)
+        yield "Too late."
+
+
+def test_a_turn_ends_with_an_error_at_its_deadline(client, monkeypatch):
+    """A reply that does not finish before the turn's deadline ends the turn with an error event."""
+    monkeypatch.setattr(chat, "TURN_SECONDS", 0.05, raising=False)
+    client.app.state.agent = functools.partial(run_agent, llm=StalledLLM())
+    body = {"prototype_id": "invoice-ai", "messages": [{"role": "user", "content": "Costs?"}]}
+    assert client.post("/api/chat", json=body).text.split("\n\n") == [
+        'event: text\ndata: {"delta": "Let me look."}',
+        'event: error\ndata: {"message": "the agent failed; please try again"}',
+        "",
+    ]
+
+
+def test_model_requests_are_bounded(monkeypatch):
+    """Each request caps the reply's tokens; all attempts of a request fit into the deadline."""
+    llm, requests = mock_openai(
+        sse({"type": "response.completed", "response": {"id": "r1", "output": []}})
+    )
+    collect(messages=ask("Hi"), catalog=CATALOG, llm=llm)
+    assert 0 < requests[0]["max_output_tokens"] <= 16_000
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    sdk = OpenAIClient()._client
+    assert sdk.max_retries == 1 and (sdk.max_retries + 1) * sdk.timeout <= chat.TURN_SECONDS
+
+
 def test_openai_client_streams_and_replays_tool_calls():
     """Over the real SDK: text and tool calls stream, and the next request replays the call."""
     function_call = {
