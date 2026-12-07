@@ -59,3 +59,4 @@ contacts:
   - name: Team Minutes
     role: Team
     email: minutes-team@example.org
+preview: assets/preview.gif  # generated: python -m showroom.agent.preview --accent "#38bdf8"
