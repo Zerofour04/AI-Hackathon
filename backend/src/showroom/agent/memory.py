@@ -268,6 +268,15 @@ class VisitorMemory:
         return state, turns, {}
 
 
+def stored_turns(payload: str | None) -> list[str]:
+    """Return the stored turns as ``"role: text"`` lines, without an embedder or network.
+
+    :param payload: A semvec-v1 envelope, a legacy plain-text summary, or ``None``.
+    :returns: The transcript lines; a legacy summary gives ``["memory: <summary>"]``.
+    """
+    return _parse(payload)[1]
+
+
 def _parse(payload: str | None) -> tuple[dict | None, list[str]]:
     """Split a stored payload into its envelope and its transcript lines.
 

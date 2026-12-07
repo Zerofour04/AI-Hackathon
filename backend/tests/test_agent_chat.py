@@ -1,0 +1,313 @@
+"""Offline tests for the chat agent: guard, UI command mapping, agent loop and OpenAI client."""
+
+import asyncio
+import functools
+import json
+
+import httpx2
+import pytest
+from openai import AsyncOpenAI
+
+from showroom import store
+from showroom.agent import chat
+from showroom.agent.chat import (
+    MAX_TOOL_ROUNDS,
+    TOOLS,
+    ToolError,
+    build_instructions,
+    check_tool_call,
+    remember_turn,
+    run_agent,
+    seeded_bundles,
+    to_wire,
+)
+from showroom.agent.llm import OpenAIClient, ToolCall
+from showroom.chat import CatalogEntry, TextDelta
+from showroom.db import connect
+from showroom.models import ChatMessage, Document
+
+BUNDLES = seeded_bundles()
+LIVE, CAPTURED = BUNDLES["invoice-ai"], BUNDLES["meeting-notes"]
+CATALOG = [
+    CatalogEntry(id="invoice-ai", name="Invoice AI", one_liner="Reads invoices.", topic="finance"),
+    CatalogEntry(id="meeting-notes", name="Notes", one_liner="Summarizes meetings.", topic="ai"),
+]
+
+
+class FakeLLM:
+    """Scripted :class:`~showroom.agent.llm.LLMClient`: each stream plays the next round.
+
+    :param rounds: Per round, the text deltas and tool calls to yield.
+    """
+
+    def __init__(self, *rounds: list) -> None:
+        """Keep the script; ``calls`` records what each stream received."""
+        self.rounds = list(rounds)
+        self.calls = []
+
+    async def stream(self, transcript, tools, *, allow_tools=True):
+        """Record the call, then yield the next round."""
+        self.calls.append({"transcript": list(transcript), "allow_tools": allow_tools})
+        for item in self.rounds.pop(0):
+            yield item
+
+    def tool_result(self, call, output):
+        """Return a plain result item."""
+        return {"call_id": call.id, "output": output}
+
+
+def tool_call(name: str, **args) -> ToolCall:
+    """Return a tool call with JSON arguments."""
+    return ToolCall(id=f"call-{name}", name=name, arguments=json.dumps(args))
+
+
+def ask(text: str) -> list[ChatMessage]:
+    """Return a chat with one visitor message."""
+    return [ChatMessage(role="user", content=text)]
+
+
+def collect(**kwargs) -> list:
+    """Run :func:`run_agent` to the end and return what it yielded."""
+
+    async def gather():
+        """Consume the agent's stream."""
+        return [item async for item in run_agent(**kwargs)]
+
+    return asyncio.run(gather())
+
+
+def test_text_and_commands_stream_in_order():
+    """Text streams as it comes; an accepted tool call yields its exact frontend command."""
+    llm = FakeLLM(
+        ["Opening ", "Invoice AI.", tool_call("open_project", project_id="invoice-ai")],
+        ["It reads PDF invoices."],
+    )
+    items = collect(messages=ask("Invoices?"), catalog=CATALOG, llm=llm)
+    assert items == [
+        TextDelta("Opening "),
+        TextDelta("Invoice AI."),
+        {"type": "openDetail", "id": "invoice-ai"},
+        TextDelta("\n\nIt reads PDF invoices."),
+    ]
+    first, second = llm.calls
+    assert first["transcript"][1:] == [{"role": "user", "content": "Invoices?"}]
+    assert second["transcript"][-1] == {"call_id": "call-open_project", "output": "ok"}
+
+
+def test_unknown_ids_are_dropped_and_reported_to_the_model():
+    """A call with an unknown id yields no command; the model gets an error with the valid ids."""
+    llm = FakeLLM(
+        [tool_call("highlight_projects", project_ids=["invoice-ai", "ghost"])],
+        [tool_call("show_step", step_id="summary")],
+        ["Sorry."],
+    )
+    items = collect(messages=ask("Show all"), catalog=CATALOG, bundle=LIVE, llm=llm)
+    assert items == [TextDelta("Sorry.")]
+    first_error = llm.calls[1]["transcript"][-1]["output"]
+    assert first_error == "error: unknown project id 'ghost'; valid: invoice-ai, meeting-notes"
+    assert llm.calls[2]["transcript"][-1]["output"].startswith("error: unknown step id 'summary'")
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "command"),
+    [
+        ("filter_topic", {"topic": "finance"}, {"type": "filter", "topic": "finance"}),
+        ("filter_topic", {"topic": None}, {"type": "filter", "topic": None}),
+        ("open_project", {"project_id": "invoice-ai"}, {"type": "openDetail", "id": "invoice-ai"}),
+        (
+            "highlight_projects",
+            {"project_ids": ["invoice-ai"]},
+            {"type": "highlight", "ids": ["invoice-ai"]},
+        ),
+        ("highlight_projects", {"project_ids": []}, {"type": "highlight", "ids": []}),
+        (
+            "start_tour",
+            {"project_id": "meeting-notes", "step_id": None},
+            {"type": "startTour", "id": "meeting-notes"},
+        ),
+        (
+            "start_tour",
+            {"project_id": "invoice-ai", "step_id": "costs"},
+            {"type": "startTour", "id": "invoice-ai", "stepId": "costs"},
+        ),
+        ("show_step", {"step_id": "costs"}, {"type": "showStep", "stepId": "costs"}),
+        (
+            "highlight_anchor",
+            {"anchor_id": "cost-summary"},
+            {"type": "highlightAnchor", "anchorId": "cost-summary"},
+        ),
+        ("close_detail", {}, {"type": "closeDetail"}),
+        ("end_tour", {}, {"type": "endTour"}),
+    ],
+)
+def test_accepted_calls_map_to_frontend_commands(tool, args, command):
+    """Each UI tool passes the guard with valid ids and maps to its commands.ts object."""
+    check_tool_call(tool, args, CATALOG, LIVE)
+    assert to_wire(tool, args) == command
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "bundle", "error"),
+    [
+        ("filter_topic", {"topic": "space"}, None, "unknown topic 'space'"),
+        ("open_project", {"project_id": "ghost"}, None, "unknown project id 'ghost'"),
+        ("highlight_projects", {"project_ids": "invoice-ai"}, None, "must be a list"),
+        ("start_tour", {"project_id": "invoice-ai", "step_id": "upload"}, CAPTURED, "open project"),
+        ("start_tour", {"project_id": "invoice-ai", "step_id": "nope"}, LIVE, "unknown step id"),
+        ("show_step", {"step_id": "costs"}, None, "no project is open"),
+        ("highlight_anchor", {"anchor_id": "upload"}, CAPTURED, "captured demo"),
+        ("highlight_anchor", {"anchor_id": "upload"}, LIVE, "unknown anchor id 'upload'"),
+        ("get_prototype_info", {}, None, "no project is open"),
+        ("delete_project", {}, LIVE, "unknown tool"),
+    ],
+)
+def test_guard_rejects_calls_outside_the_allow_lists(tool, args, bundle, error):
+    """Ids must come from the catalog or the open project's manifest, in the right demo mode."""
+    with pytest.raises(ToolError, match=error):
+        check_tool_call(tool, args, CATALOG, bundle)
+
+
+def test_prototype_info_reads_the_open_project():
+    """get_prototype_info sends no UI command; the model gets the open project's facts."""
+    llm = FakeLLM([tool_call("get_prototype_info")], ["It is a prototype."])
+    items = collect(messages=ask("Is it done?"), catalog=CATALOG, bundle=LIVE, llm=llm)
+    assert items == [TextDelta("It is a prototype.")]
+    facts = json.loads(llm.calls[1]["transcript"][-1]["output"])
+    assert (facts["status"], facts["limits"]) == ("prototype", LIVE.manifest.limits)
+
+
+def test_tool_rounds_are_capped():
+    """After MAX_TOOL_ROUNDS tool rounds the model must answer without tools, and the turn ends."""
+    llm = FakeLLM(*[[tool_call("end_tour")]] * (MAX_TOOL_ROUNDS + 3))
+    collect(messages=ask("Loop"), catalog=CATALOG, llm=llm)
+    assert [call["allow_tools"] for call in llm.calls] == [True] * MAX_TOOL_ROUNDS + [False]
+
+
+def test_instructions_hold_the_honest_context():
+    """The prompt has the catalog, the open project's limits and docs, demo state and memory."""
+    readme = Document(kind="readme", path="README.md", content="x" * 50_000)
+    bundle = LIVE.model_copy(update={"documents": [readme]})
+    prompt = build_instructions(CATALOG, bundle, {"current_step": "review"}, "user: SAP?")
+    assert "- invoice-ai: Invoice AI (topic: finance): Reads invoices." in prompt
+    assert "No ERP integration (SAP, DATEV) yet; export is CSV only." in prompt
+    assert '<document path="README.md">' in prompt and "[cut]" in prompt and len(prompt) < 20_000
+    assert '{"current_step": "review"}' in prompt
+    assert "<memory>\nuser: SAP?\n</memory>" in prompt
+
+
+class FixedEmbedder:
+    """Offline stand-in for :class:`~showroom.agent.embeddings.OpenAIEmbedder`."""
+
+    dimension = 4
+
+    def embed(self, text: str) -> list[float]:
+        """Return the same unit vector for every text."""
+        return [1.0, 0.0, 0.0, 0.0]
+
+
+def test_remembered_turns_reach_the_prompt(tmp_path, monkeypatch):
+    """A new visitor's empty memory adds nothing; a remembered turn is in the next prompt."""
+    monkeypatch.setattr(chat, "OpenAIEmbedder", FixedEmbedder)
+    conn = connect(None, tmp_path / "showroom.sqlite3")
+    conn.init_schema()
+    visitor_id = store.create_visitor(conn).id
+
+    def prompt() -> str:
+        """Run one turn with the stored memory, as the chat route loads it."""
+        llm = FakeLLM(["Hello."])
+        memory = store.get_memory(conn, visitor_id)
+        collect(messages=ask("Hi"), catalog=CATALOG, memory=memory, llm=llm)
+        return llm.calls[0]["transcript"][0]["content"]
+
+    assert "## Visitor memory" not in prompt()
+    remember_turn(conn, visitor_id, "Does it work with SAP?", "Not yet: CSV export only.")
+    assert "user: Does it work with SAP?\nassistant: Not yet: CSV export only." in prompt()
+    conn.close()
+
+
+def test_chat_route_streams_the_agent(client):
+    """Behind POST /api/chat the agent's text and commands pass the backend guard unchanged."""
+    llm = FakeLLM(
+        ["Here are the costs.", tool_call("start_tour", project_id="invoice-ai", step_id="costs")],
+        [],
+    )
+    client.app.state.agent = functools.partial(run_agent, llm=llm)
+    body = {"prototype_id": "invoice-ai", "messages": [{"role": "user", "content": "Costs?"}]}
+    response = client.post("/api/chat", json=body)
+    assert response.text.split("\n\n") == [
+        'event: text\ndata: {"delta": "Here are the costs."}',
+        'event: action\ndata: {"type": "startTour", "id": "invoice-ai", "stepId": "costs"}',
+        "event: done\ndata: {}",
+        "",
+    ]
+
+
+def sse(*events: dict) -> bytes:
+    """Encode Responses API stream events as a server-sent event body."""
+    return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+def test_openai_client_streams_and_replays_tool_calls():
+    """Over the real SDK: text and tool calls stream, and the next request replays the call."""
+    function_call = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": "open_project",
+        "arguments": '{"project_id": "invoice-ai"}',
+        "status": "completed",
+    }
+    replies = [
+        sse(
+            {"type": "response.output_text.delta", "delta": "Opening it."},
+            {"type": "response.completed", "response": {"id": "r1", "output": [function_call]}},
+        ),
+        sse(
+            {"type": "response.output_text.delta", "delta": "Done."},
+            {"type": "response.completed", "response": {"id": "r2", "output": []}},
+        ),
+    ]
+    requests = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        """Record the request body and answer with the next scripted stream."""
+        requests.append(json.loads(request.content))
+        body = replies[len(requests) - 1]
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    llm = OpenAIClient("test-model", AsyncOpenAI(api_key="test-key", http_client=http))
+    items = collect(messages=ask("Show it"), catalog=CATALOG, llm=llm)
+
+    assert items == [
+        TextDelta("Opening it."),
+        {"type": "openDetail", "id": "invoice-ai"},
+        TextDelta("\n\nDone."),
+    ]
+    first, second = requests
+    assert (first["model"], first["stream"], first["tool_choice"]) == ("test-model", True, "auto")
+    assert first["tools"][0] == {"type": "function", "strict": True, **TOOLS[0]}
+    output = {"type": "function_call_output", "call_id": "call_1", "output": "ok"}
+    assert second["input"][2:] == [function_call, output]
+
+
+def test_cli_prints_text_and_commands(monkeypatch, capsys):
+    """The command line runs one turn on the sample prototypes and prints text and commands."""
+    llm = FakeLLM(
+        ["Here are the costs.", tool_call("start_tour", project_id="invoice-ai", step_id="costs")],
+        [],
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(chat, "OpenAIClient", lambda: llm)
+    assert chat.main(["Where are the costs?", "--project", "invoice-ai"]) == 0
+    command = '{"type": "startTour", "id": "invoice-ai", "stepId": "costs"}'
+    assert capsys.readouterr().out == f"Here are the costs.\n[action] {command}\n\n"
+    prompt = llm.calls[0]["transcript"][0]["content"]
+    assert "No ERP integration (SAP, DATEV) yet" in prompt and "(topic: Finance)" in prompt
+
+
+def test_cli_without_api_key_fails_clearly(monkeypatch, capsys):
+    """The command line stops with a clear message instead of a stack trace."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert chat.main(["Hello?"]) == 2
+    assert "OPENAI_API_KEY is not set" in capsys.readouterr().err
