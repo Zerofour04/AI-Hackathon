@@ -6,7 +6,9 @@ import { useMemo, useState, type KeyboardEvent } from 'react'
 import type { Command, ShowroomState } from '../actions/commands'
 import type { Project } from '../data/types'
 import type { Topic } from '../data/useProjects'
-import { layoutSystems, planetPosition, SUN_R, VIEW_H, VIEW_W, type PlanetLayout } from './layout'
+import { layoutSystems, planetPosition, VIEW_H, VIEW_W, type PlanetLayout } from './layout'
+import { PlanetSurface } from './PlanetSurface'
+import { Rocket } from './Rocket'
 import { Starfield } from './Starfield'
 import { useOrbitClock } from './useOrbitClock'
 
@@ -35,11 +37,11 @@ export function SpaceView({ projects, topics, state, run }: Props) {
   const t = useOrbitClock(hoveredId !== null || state.selectedId !== null)
 
   const selected = planets.find((p) => p.project.manifest.id === state.selectedId)
+  const selectedPos = selected ? planetPosition(selected, t) : null
+  // Planets may share an orbit: draw every orbit once.
+  const orbits = [...new Map(planets.map((p) => [`${p.sun.topic.name}:${p.orbitR}`, p])).values()]
   const zoomTransform = selected
-    ? (() => {
-        const pos = planetPosition(selected, t)
-        return `translate(${FOCUS.x - ZOOM * pos.x}px, ${FOCUS.y - ZOOM * pos.y}px) scale(${ZOOM})`
-      })()
+    ? `translate(${FOCUS.x - ZOOM * selectedPos!.x}px, ${FOCUS.y - ZOOM * selectedPos!.y}px) scale(${ZOOM})`
     : 'translate(0px, 0px) scale(1)'
 
   const visibleTopic = (topic: string) => !state.topicFilter || state.topicFilter === topic
@@ -57,13 +59,13 @@ export function SpaceView({ projects, topics, state, run }: Props) {
       >
         <defs>
           <radialGradient id="planet-light" cx="35%" cy="30%" r="70%">
-            <stop offset="0%" stopColor="white" stopOpacity="0.75" />
+            <stop offset="0%" stopColor="white" stopOpacity="0.5" />
             <stop offset="45%" stopColor="white" stopOpacity="0.08" />
             <stop offset="100%" stopColor="white" stopOpacity="0" />
           </radialGradient>
           <radialGradient id="planet-shadow" cx="70%" cy="75%" r="75%">
             <stop offset="35%" stopColor="#020617" stopOpacity="0" />
-            <stop offset="100%" stopColor="#020617" stopOpacity="0.75" />
+            <stop offset="100%" stopColor="#020617" stopOpacity="0.6" />
           </radialGradient>
           <radialGradient id="sun-core" cx="50%" cy="50%" r="50%">
             <stop offset="0%" stopColor="white" stopOpacity="0.95" />
@@ -90,9 +92,9 @@ export function SpaceView({ projects, topics, state, run }: Props) {
           }}
         >
           {/* Orbits */}
-          {planets.map((p) => (
+          {orbits.map((p) => (
             <circle
-              key={`orbit-${p.project.manifest.id}`}
+              key={`orbit-${p.sun.topic.name}-${p.orbitR}`}
               cx={p.sun.x}
               cy={p.sun.y}
               r={p.orbitR}
@@ -117,9 +119,9 @@ export function SpaceView({ projects, topics, state, run }: Props) {
                   run({ type: 'filter', topic: state.topicFilter === sun.topic.name ? null : sun.topic.name })
                 }}
               >
-                <circle cx={sun.x} cy={sun.y} r={SUN_R * 2.2} fill={sun.topic.color} opacity={0.35} filter="url(#sun-glow)" className="sun-pulse" />
-                <circle cx={sun.x} cy={sun.y} r={SUN_R} fill={sun.topic.color} />
-                <circle cx={sun.x} cy={sun.y} r={SUN_R} fill="url(#sun-core)" />
+                <circle cx={sun.x} cy={sun.y} r={sun.r * 2.2} fill={sun.topic.color} opacity={0.35} filter="url(#sun-glow)" className="sun-pulse" />
+                <circle cx={sun.x} cy={sun.y} r={sun.r} fill={sun.topic.color} />
+                <circle cx={sun.x} cy={sun.y} r={sun.r} fill="url(#sun-core)" />
               </g>
             )
           })}
@@ -151,6 +153,7 @@ export function SpaceView({ projects, topics, state, run }: Props) {
               />
             )
           })}
+
           {/* Topic labels, above the planets so orbiting planets never cover them */}
           {suns.map((sun) => (
             <g
@@ -160,7 +163,7 @@ export function SpaceView({ projects, topics, state, run }: Props) {
             >
               <text
                 x={sun.x}
-                y={sun.y - SUN_R - 22}
+                y={sun.y - sun.r - 22}
                 textAnchor="middle"
                 className="fill-white text-[17px] font-semibold tracking-[0.22em] uppercase"
                 style={{ paintOrder: 'stroke', stroke: '#04060f', strokeWidth: 6, strokeLinejoin: 'round' }}
@@ -169,9 +172,11 @@ export function SpaceView({ projects, topics, state, run }: Props) {
               </text>
               <text
                 x={sun.x}
-                y={sun.y + 5}
+                y={sun.y}
+                dy="0.35em"
                 textAnchor="middle"
-                className="text-[15px] font-bold"
+                fontSize={Math.max(13, sun.r * 0.62)}
+                className="font-bold"
                 fill="#04060f"
                 fillOpacity={0.7}
               >
@@ -179,6 +184,15 @@ export function SpaceView({ projects, topics, state, run }: Props) {
               </text>
             </g>
           ))}
+
+          {/* Rocket last: it flies above planets and labels */}
+          <Rocket
+            target={
+              selected && selectedPos
+                ? { key: selected.project.manifest.id, x: selectedPos.x, y: selectedPos.y, r: selected.r }
+                : null
+            }
+          />
         </g>
       </svg>
     </div>
@@ -199,7 +213,11 @@ interface PlanetProps {
 }
 
 function Planet({ layout, x, y, visible, dimmed, glowing, pulsing, showLabel, onHover, onSelect }: PlanetProps) {
-  const { r, color, project } = layout
+  const { r, color, project, skin } = layout
+  const isLarge = project.meta.size === 'large'
+  // Ring around large planets: back half behind the planet, front half in front of it.
+  const ringBack = `M ${-r * 1.65} 0 A ${r * 1.65} ${r * 0.42} 0 0 1 ${r * 1.65} 0`
+  const ringFront = `M ${-r * 1.65} 0 A ${r * 1.65} ${r * 0.42} 0 0 0 ${r * 1.65} 0`
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
@@ -229,12 +247,13 @@ function Planet({ layout, x, y, visible, dimmed, glowing, pulsing, showLabel, on
       <circle r={Math.max(r + 8, 26)} fill="transparent" />
       {glowing && <circle r={r * 1.5} fill={color} opacity={0.35} filter="url(#glow)" />}
       {pulsing && <circle r={r + 6} fill="none" stroke={color} strokeWidth={2} className="planet-pulse" />}
-      <circle r={r} fill={color} />
+      {isLarge && <path d={ringBack} fill="none" stroke={skin.accent} strokeOpacity={0.55} strokeWidth={r * 0.14} transform="rotate(-18)" />}
+      <PlanetSurface skin={skin} r={r} clipId={`planet-clip-${project.manifest.id}`} />
       <circle r={r} fill="url(#planet-light)" />
       <circle r={r} fill="url(#planet-shadow)" />
-      {project.meta.size === 'large' && (
-        <ellipse rx={r * 1.65} ry={r * 0.42} fill="none" stroke={color} strokeOpacity={0.6} strokeWidth={2.5} transform="rotate(-18)" />
-      )}
+      {/* Thin atmosphere in the topic colour */}
+      <circle r={r + 2} fill="none" stroke={color} strokeOpacity={0.6} strokeWidth={1.6} />
+      {isLarge && <path d={ringFront} fill="none" stroke={skin.accent} strokeOpacity={0.85} strokeWidth={r * 0.14} transform="rotate(-18)" />}
       <circle r={r + 5} fill="none" stroke="white" strokeWidth={2} className="planet-focus-ring" />
       {showLabel && (
         <text

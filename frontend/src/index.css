@@ -52,6 +52,28 @@ body {
   100% { transform: scale(1.9); opacity: 0; }
 }
 
+.rocket-flame > * {
+  transform-box: fill-box;
+  transform-origin: top;
+  animation: rocket-flicker 120ms ease-in-out infinite alternate;
+}
+
+@keyframes rocket-flicker {
+  from { transform: scaleY(0.85) scaleX(1.05); }
+  to { transform: scaleY(1.15) scaleX(0.92); }
+}
+
+.rocket-dust > * {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rocket-dust 700ms ease-out forwards;
+}
+
+@keyframes rocket-dust {
+  from { transform: scale(0.3); opacity: 0.8; }
+  to { transform: scale(2.2); opacity: 0; }
+}
+
 .planet-focus-ring {
   opacity: 0;
 }

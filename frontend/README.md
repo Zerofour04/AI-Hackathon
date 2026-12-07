@@ -12,6 +12,9 @@ npm run lint
 Without a running backend, the showroom shows the local sample projects only
 ("Offline: sample data" in the header).
 
+Layout test with many projects (dev server only): `http://localhost:5173/?stress=100`
+adds 100 generated projects, 80% of them in the topic "AI".
+
 ## Structure (`src/`)
 
 | Folder | Content |

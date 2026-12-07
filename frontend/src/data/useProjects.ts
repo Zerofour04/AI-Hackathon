@@ -13,6 +13,27 @@ import type { Project } from './types'
 /** Show the local sample projects next to the ones from the backend. */
 const INCLUDE_DUMMY_PROJECTS = true
 
+/**
+ * Dev only: `?stress=100` adds that many generated projects (80% in topic "AI"),
+ * to check the layout with many projects.
+ */
+function stressProjects(): Project[] {
+  if (!import.meta.env.DEV) return []
+  const count = Number(new URLSearchParams(window.location.search).get('stress') ?? 0)
+  const sizes = ['small', 'medium', 'large'] as const
+  return Array.from({ length: Math.min(count, 300) }, (_, i) => {
+    const base = DUMMY_PROJECTS[i % DUMMY_PROJECTS.length]
+    const id = `stress-${i + 1}`
+    const topic = i % 10 < 8 ? 'AI' : i % 2 ? 'Finance' : 'Sustainability'
+    return {
+      ...base,
+      sourceUrl: null,
+      manifest: { ...base.manifest, id, name: `Project ${i + 1}` },
+      meta: { ...base.meta, topic, size: sizes[i % 3] },
+    }
+  })
+}
+
 /** Accent colours, assigned to topics in alphabetical order. */
 const TOPIC_PALETTE = ['#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#fbbf24', '#fb923c']
 
@@ -78,7 +99,7 @@ export function useProjects(): ProjectData {
       ? DUMMY_PROJECTS.filter((p) => !apiIds.has(p.manifest.id))
       : []
     // Buzzwords from any source are mapped onto the fixed tag list.
-    const projects = [...apiProjects, ...dummies].map((p) => ({
+    const projects = [...apiProjects, ...dummies, ...stressProjects()].map((p) => ({
       ...p,
       meta: { ...p.meta, learnings: normalizeLearnings(p.meta.learnings) },
     }))
