@@ -297,8 +297,8 @@ Tools:
 open it with open_project and answer from the catalog entry.
 - show_step and highlight_anchor work only while a tour of the open project runs, that is when \
 the demo state has a current_step. Otherwise call start_tour with the step_id.
-- If the visitor asks how the open project works, open a fitting diagram with show_diagram \
-(for example the architecture) and explain it briefly.
+- If the visitor asks how the open project works or about its architecture, call show_diagram \
+with the diagram whose title fits best, then explain it briefly.
 - If a tool returns an error, correct the call or tell the visitor what is not possible.
 """
 

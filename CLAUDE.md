@@ -43,7 +43,7 @@ The backend's job is to **collect, store and serve enough data** about each prot
 ## Core rules
 
 - `showroom.yaml` is the contract. Change the Pydantic schema, the template in `template/` and the docs together.
-- The agent has a **small, fixed tool set** (`show_step`, `highlight_anchor`, `get_prototype_info`, stretch: `request_handover`, `recommend_prototypes`). Don't add tools casually.
+- The agent has a **small, fixed tool set**: the tool table in `docs/PROJECT.md` §5. Don't add tools casually.
 - The frontend **executes only actions whose IDs exist in the manifest**. Never bypass this guard.
 - The agent answers only from manifest, README, FAQ and visitor memory, and states limits openly. No invented features.
 - Visitor memory requires consent and must be fully deletable.
