@@ -17,6 +17,7 @@ from showroom.agent.chat import (
     ToolError,
     build_instructions,
     check_tool_call,
+    memory_text,
     remember_turn,
     run_agent,
     seeded_bundles,
@@ -25,7 +26,7 @@ from showroom.agent.chat import (
 from showroom.agent.llm import OpenAIClient, ToolCall
 from showroom.chat import CatalogEntry, Command, TextDelta
 from showroom.db import connect
-from showroom.models import ChatMessage, Document
+from showroom.models import ChatMessage, Document, Memory
 
 BUNDLES = seeded_bundles()
 LIVE, CAPTURED = BUNDLES["invoice-ai"], BUNDLES["meeting-notes"]
@@ -253,6 +254,22 @@ def test_remembered_turns_reach_the_prompt(tmp_path, monkeypatch):
     remember_turn(conn, visitor_id, "Does it work with SAP?", "Not yet: CSV export only.")
     assert "user: Does it work with SAP?\nassistant: Not yet: CSV export only." in prompt()
     conn.close()
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        '{"format": "semvec-v1"}',
+        '{"format": "semvec-v1", "baseline_turns": [1, 2]}',
+        '{"format": "semvec-v1", "baseline_turns": "user: hi"}',
+    ],
+)
+def test_a_broken_memory_envelope_reads_as_plain_text(summary):
+    """A semvec-v1 summary without a list of turns (the API stores any text) cannot break a turn."""
+    assert memory_text(Memory(summary=summary)) == f"memory: {summary}"
+    memory = Memory(summary=summary)
+    items = collect(messages=ask("Hi"), catalog=CATALOG, memory=memory, llm=FakeLLM(["Hello."]))
+    assert items == [TextDelta("Hello.")]
 
 
 def test_chat_route_streams_the_agent(client):
