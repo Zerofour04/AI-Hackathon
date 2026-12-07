@@ -4,7 +4,8 @@
  * this session.
  *
  * Submitting calls POST /api/submissions (docs/PROJECT.md §8): the AI harvester
- * drafts the showroom entry, and the team reviews it before it is published.
+ * drafts the showroom entry. A valid draft is published at once (auto-publish,
+ * the backend default); a draft with problems waits for the team's review.
  */
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { z } from 'zod'
@@ -21,7 +22,7 @@ interface Props {
   onClose: () => void
 }
 
-type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | { step: 'done'; ref: RepoRef }
+type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | { step: 'done'; ref: RepoRef; published: boolean }
 
 /** An error message from the backend that can be shown as it is. */
 class SubmitError extends Error {}
@@ -32,8 +33,9 @@ const SubmissionSchema = z.object({ status: z.string(), error: z.string().nullab
 /**
  * Creates the submission; the backend harvests the repository before it answers.
  * A failed harvest also answers 201, with status "failed" and the reason in `error`.
+ * Returns true if the prototype is live now ("published"), false if it stays a draft.
  */
-async function submitRepository(ref: RepoRef): Promise<void> {
+async function submitRepository(ref: RepoRef): Promise<boolean> {
   const res = await fetch('/api/submissions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -43,6 +45,7 @@ async function submitRepository(ref: RepoRef): Promise<void> {
   if (!res.ok) throw new SubmitError(detailOf(body) ?? `The server answered with HTTP ${res.status}.`)
   const submission = SubmissionSchema.parse(body)
   if (submission.status === 'failed') throw new SubmitError(submission.error ?? 'The scan failed.')
+  return submission.status === 'published'
 }
 
 /** FastAPI puts the message in `detail`: a text, or a list of validation errors. */
@@ -88,15 +91,16 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
     e.preventDefault()
     if (!ref || !canSubmit) return
     setPhase({ step: 'sending' })
+    let published: boolean
     try {
-      await submitRepository(ref)
+      published = await submitRepository(ref)
     } catch (err) {
       const error = err instanceof SubmitError ? err.message : 'The server cannot be reached.'
       setPhase({ step: 'edit', error: `${error} Please try again later.` })
       return
     }
     onSubmitted(ref.canonicalUrl)
-    setPhase({ step: 'done', ref })
+    setPhase({ step: 'done', ref, published })
   }
 
   function reset() {
@@ -139,7 +143,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
 
         <div className="px-6 pt-5 pb-6">
           {phase.step === 'done' ? (
-            <Done ref_={phase.ref} onAnother={reset} onClose={onClose} />
+            <Done ref_={phase.ref} published={phase.published} onAnother={reset} onClose={onClose} />
           ) : (
             <form onSubmit={onSubmit}>
               <label
@@ -192,7 +196,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
                       )}
                     </Notice>
                   ) : (
-                    <Notice tone="error">You already submitted this repository. Our team is reviewing it.</Notice>
+                    <Notice tone="error">You already submitted this repository.</Notice>
                   ))}
                 {check?.kind === 'sameRepo' && ref && (
                   <Notice tone="warn">
@@ -252,20 +256,24 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
   )
 }
 
-function Done({ ref_, onAnother, onClose }: { ref_: RepoRef; onAnother: () => void; onClose: () => void }) {
+function Done(props: { ref_: RepoRef; published: boolean; onAnother: () => void; onClose: () => void }) {
+  const { ref_, published, onAnother, onClose } = props
   return (
     <div className="text-center">
       <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/15 text-2xl text-emerald-300">
         ✓
       </div>
-      <h3 className="mt-3 text-lg font-semibold text-white">AI draft created</h3>
+      <h3 className="mt-3 text-lg font-semibold text-white">
+        {published ? 'Your prototype is live in the showroom now.' : 'Draft created.'}
+      </h3>
       <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-slate-400">
         <span className="font-mono text-slate-300">
           {ref_.owner}/{ref_.repo}
           {ref_.subdir ? `/${ref_.subdir}` : ''}
         </span>{' '}
-        was scanned, and our AI drafted its showroom entry. Our team reviews the draft before it is
-        published in the showroom.
+        {published
+          ? 'was scanned, and our AI wrote its showroom entry. Reload the page to see its planet.'
+          : 'was scanned, and our AI drafted its showroom entry. The team reviews it before it is published.'}
       </p>
       <div className="mt-5 flex justify-center gap-3">
         <button onClick={onAnother} className="rounded-xl border border-white/15 px-4 py-2 text-sm hover:bg-white/10">
