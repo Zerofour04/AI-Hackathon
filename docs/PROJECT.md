@@ -1,0 +1,275 @@
+# AI Showroom Agent — Project Spec
+
+> Hackathon challenge: build an agent that can demo any prototype that ships a showroom manifest, answer follow-up questions honestly, and recognise returning visitors.
+
+## 1. Goal
+
+Every hackathon prototype should be able to **explain itself** in the community's virtual showroom, without its team being present.
+
+We build:
+
+1. A **showroom shell** (React): demo on the left, agent chat on the right, prototype switcher on top.
+2. A **showroom agent** (FastAPI + LLM with tool calling): reads a prototype's manifest and docs, walks visitors through the demo, answers questions, states limits openly.
+3. A **shared contract** that any team can adopt in a few hours: `showroom.yaml` + optional `showroom-bridge.js` + `data-tour` anchors.
+
+### Jury criteria (our definition of done)
+
+- [ ] An outside visitor understands a prototype in **under 5 minutes** without the team.
+- [ ] The agent answers **unplanned questions** correctly and **states limits honestly**.
+- [ ] Connecting a new prototype takes **little effort** (manifest + one script tag, validated by a CLI).
+- [ ] The agent **remembers the first visit** on the second one, and the memory **can be deleted** on request.
+
+## 2. Scope
+
+### MVP (must have)
+
+- React shell with prototype switcher, demo pane and chat panel.
+- `showroom.yaml` schema (Pydantic) + `validate` command.
+- One agent with a small, fixed tool set (see §5).
+- **Two prototypes**, one per demo mode:
+  - **Live mode**: running app in an iframe, highlighting via `showroom-bridge.js` + Driver.js.
+  - **Captured mode**: screenshots/slides tagged with step IDs, highlight regions drawn by the shell.
+- Answers grounded in manifest + README + FAQ; "I don't know / this prototype can't do that" instead of guessing.
+- **Returning-visitor memory** (cookie visitor ID + SQLite summary) with explicit consent and a "Delete my data" button.
+- Simple event logging (`step_viewed`, `question_asked`, `tour_completed`, `drop_off`).
+- Streaming chat responses.
+
+### Stretch
+
+- `request_handover(summary)`: visitor asks for a call, the team receives a summary of the questions.
+- Concierge: "I have problem X" → recommend matching prototypes and switch to their tour.
+- Personas (CTO vs. business unit) that change the depth and focus of explanations.
+- Small analytics view per prototype based on events.
+- Voice.
+
+### Out of scope
+
+Graph databases (e.g. Neo4j) for memory, multi-agent orchestration, autonomous browser control, real Teams/CRM integration, executing arbitrary code.
+
+## 3. Architecture
+
+```
+┌──────────────────────────── React + TypeScript (Vite) ────────────────────────────┐
+│  Prototype switcher                                                                │
+│  ┌──────────────────────────────┐   ┌──────────────────────────────────────────┐  │
+│  │ Demo pane                    │   │ Agent chat panel                         │  │
+│  │  live:     <iframe> ◄─postMessage─ action executor (validates IDs)          │  │
+│  │  captured: <img> + overlay   │   │  streaming messages, consent, delete     │  │
+│  └──────────────────────────────┘   └──────────────────────────────────────────┘  │
+└───────────────────────────────────────────┬────────────────────────────────────────┘
+                                            │ HTTP / SSE
+┌───────────────────────────────────────────▼────────────────────────────────────────┐
+│ FastAPI backend                                                                     │
+│  ├─ manifest loader + validator (Pydantic)                                          │
+│  ├─ docs loader (README, FAQ per prototype)                                         │
+│  ├─ agent runner (LLM + tool calling)                                               │
+│  ├─ action guard (only IDs declared in the manifest pass)                           │
+│  ├─ visitor memory (SQLite)                                                         │
+│  └─ event log (SQLite)                                                              │
+└───────────────────────────────────────────┬────────────────────────────────────────┘
+                                            │
+                                     LLM provider (behind an interface)
+```
+
+### Live prototype in an iframe: the bridge
+
+The shell cannot touch DOM elements inside a cross-origin iframe. Every live prototype therefore includes:
+
+```html
+<script src="https://<showroom-host>/showroom-bridge.js" data-prototype="invoice-ai"></script>
+```
+
+The bridge:
+
+- listens for `postMessage` commands from the shell: `highlight(anchor_id)`, `clear()`, `navigate(route)` (optional), `reset()` (optional);
+- runs highlighting with **Driver.js (MIT)**. Do not use Shepherd.js or Intro.js (partly AGPL);
+- reports back `ready`, `anchor_not_found` and visitor clicks on anchors (for events);
+- checks `event.origin` against an allowed showroom origin.
+
+### Captured prototype
+
+The manifest maps each step to an image and optional highlight regions (relative coordinates, 0–1). The shell renders the image and draws an overlay. No code in the prototype is needed.
+
+## 4. The contract: `showroom.yaml`
+
+Lives in the **prototype's repo** (root). Example:
+
+```yaml
+schema_version: 1
+id: invoice-ai
+name: Invoice AI
+status: prototype            # prototype | pilot (never "product")
+one_liner: Extracts line items from PDF invoices and flags anomalies.
+problem: Accounts payable teams spend hours typing invoice data by hand.
+audience: [finance teams, controllers]
+team:
+  name: Team Ledger
+  contact: ledger-team@example.org
+
+demo:
+  mode: live                 # live | captured
+  url: https://invoice-ai.example.org/?demo=1
+  reset_url: https://invoice-ai.example.org/api/demo/reset   # optional
+
+anchors:                     # live mode: data-tour attributes in the app
+  - id: upload-button
+    description: Button to upload a PDF invoice
+  - id: line-items-table
+    description: Table of extracted line items
+  - id: cost-summary
+    description: Total costs and anomaly flags
+
+steps:                       # 3 to 5 core demo steps
+  - id: upload
+    title: Upload an invoice
+    explanation: The visitor uploads a sample PDF; no real data is used.
+    anchor: upload-button
+  - id: review
+    title: Review extracted items
+    explanation: Every line item is extracted with a confidence score.
+    anchor: line-items-table
+  - id: costs
+    title: See costs and anomalies
+    explanation: Unusual amounts compared to past invoices are flagged.
+    anchor: cost-summary
+
+limits:                      # what the prototype CANNOT do
+  - Only German and English invoices.
+  - No ERP integration (SAP, DATEV) yet; export is CSV only.
+  - Handwritten invoices are not supported.
+
+docs:                        # plain-language docs, relative to repo root
+  readme: README.md
+  faq: FAQ.md
+```
+
+Captured mode replaces `demo.url` and `anchors` with images per step:
+
+```yaml
+demo:
+  mode: captured
+steps:
+  - id: upload
+    title: Upload an invoice
+    explanation: ...
+    image: captures/01-upload.png
+    regions:
+      - { x: 0.62, y: 0.10, w: 0.20, h: 0.08, label: Upload button }
+```
+
+**Validation:** `python -m showroom validate path/to/showroom.yaml` checks the schema, that step anchors exist in `anchors`, that images and docs exist, and that there are 3–5 steps and at least one limit.
+
+## 5. Agent
+
+### Context per turn
+
+- System prompt: role, honesty rules, tool usage rules, persona (stretch).
+- Manifest of the current prototype (compact form).
+- README + FAQ of the current prototype (small enough to fit in context; no RAG needed for the MVP).
+- Current demo state: active step, mode.
+- Visitor memory summary (only with consent).
+
+### Tools
+
+| Tool | Purpose | Guard |
+|---|---|---|
+| `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) | `step_id` must exist in the manifest |
+| `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") | `anchor_id` must exist in the manifest |
+| `get_prototype_info()` | Structured manifest data (limits, team, status) | read-only |
+| `request_handover(summary)` *(stretch)* | Visitor wants a call with the team | requires visitor confirmation in the UI |
+| `recommend_prototypes(need)` *(stretch)* | Concierge across all prototypes | read-only |
+
+The backend returns `{ text, actions[] }`. The **frontend executes only actions whose IDs are declared in the manifest**; everything else is dropped and logged.
+
+### Honesty rules (system prompt)
+
+- Answer only from manifest, README, FAQ and memory. If the answer is not there, say so and offer a handover to the team.
+- When a question touches a listed limit, state the limit explicitly.
+- Never describe the prototype as a finished product.
+
+### LLM provider
+
+The tool-calling agent sits behind a small `LLMClient` interface so the provider can be swapped. Default: OpenAI (Agents SDK or plain tool calling). **Open question:** which LLMs are allowed at the hackathon.
+
+## 6. Visitor memory
+
+- Anonymous **visitor ID** in a first-party cookie. Created only after the visitor gives consent in the chat panel.
+- SQLite tables: `visitors(id, created_at, consent)`, `visits(id, visitor_id, prototype_id, started_at)`, `memory(visitor_id, summary, updated_at)`.
+- At the end of a visit (or every N messages) the agent writes a short summary: prototypes seen, questions asked, open interests.
+- On a return visit the summary goes into the context: "Welcome back, last time you asked about SAP integration…"
+- **"Delete my data"** button → `DELETE /visitors/{id}` removes all rows and the cookie. The agent also handles "forget me" in chat.
+- No names or emails unless the visitor enters them for a handover.
+
+## 7. Events
+
+`POST /events` with `{ visitor_id?, prototype_id, type, step_id?, payload?, ts }`.
+Types: `tour_started`, `step_viewed`, `question_asked`, `limit_stated`, `tour_completed`, `drop_off`, `handover_requested`.
+
+## 8. API sketch
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/prototypes` | List registered prototypes (from manifests) |
+| GET | `/prototypes/{id}` | Manifest of one prototype |
+| POST | `/chat` | `{ prototype_id, visitor_id?, messages, demo_state }` → SSE stream of text + actions |
+| POST | `/visitors` | Create visitor after consent |
+| DELETE | `/visitors/{id}` | Delete all visitor data |
+| POST | `/events` | Log an event |
+
+## 9. Repository layout
+
+```
+/
+├─ CLAUDE.md
+├─ docs/
+│  ├─ PROJECT.md              # this file
+│  └─ ONBOARDING.md           # "connect your prototype in 30 minutes"
+├─ backend/                   # FastAPI (Python 3.12, uv)
+│  └─ showroom/
+│     ├─ api/                 # routes
+│     ├─ agent/               # runner, tools, prompts, LLMClient
+│     ├─ manifest/            # Pydantic schema, loader, validator CLI
+│     ├─ memory/              # visitor memory
+│     └─ events/
+├─ frontend/                  # React + TypeScript (Vite)
+│  └─ src/
+│     ├─ shell/               # layout, prototype switcher
+│     ├─ demo/                # live (iframe) + captured views
+│     ├─ chat/                # chat panel, consent, delete
+│     └─ actions/             # action executor + guard
+├─ bridge/                    # showroom-bridge.js (+ Driver.js)
+├─ template/                  # showroom.yaml template, README/FAQ templates
+└─ prototypes/                # registered prototypes (manifests, captures, docs)
+   ├─ <live-prototype>/
+   └─ <captured-prototype>/
+```
+
+## 10. Milestones
+
+1. **Contract**: manifest schema, validator, template, two example manifests.
+2. **Vertical slice (captured)**: shell + chat + agent + `show_step` on the captured prototype, end to end.
+3. **Honest answers**: README/FAQ grounding, limit handling, test questions (see §11).
+4. **Live mode**: bridge + Driver.js + `highlight_anchor` on the live prototype.
+5. **Memory**: consent, visitor ID, summary, delete.
+6. **Events + polish**: events, streaming, onboarding doc.
+7. **Stretch**: handover, concierge, personas.
+
+## 11. Demo script / acceptance test
+
+1. A new visitor opens the showroom, picks prototype A, gives consent, and the agent starts the tour.
+2. The visitor asks "Where do I see the costs?" and the agent highlights the right element.
+3. The visitor asks "Does this work with our SAP data?" and the agent states the limit from the manifest; it does not guess.
+4. The visitor asks something not covered by the docs; the agent says it doesn't know and offers a team contact.
+5. The visitor switches to prototype B (other demo mode) and the tour works the same way.
+6. Reload or a new session: the agent greets the returning visitor and refers to the SAP question.
+7. The visitor clicks "Delete my data", reloads, and the agent treats them as a new visitor.
+
+A set of **eval questions** per prototype (expected answer / expected limit) lives next to each manifest and is run before the demo.
+
+## 12. Open questions
+
+- Which LLMs may teams use? (Current default: OpenAI behind `LLMClient`.)
+- Where does the showroom run: community website or our own platform? (Affects the bridge origin allow-list and cookies.)
+- Which two real hackathon prototypes do we connect, or do we build two small sample prototypes ourselves?
+- Who maintains the manifest template and the showroom after the hackathon?
+- Team split (frontend / backend-agent / UX) and owners per milestone.
