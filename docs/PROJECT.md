@@ -287,12 +287,29 @@ back to the model once. The draft holds only facts from the docs; limits that th
 name start with "Not documented yet"; without an image in the docs, the steps show a bundled
 placeholder. Before the contacts and links that the docs name, it adds the top 5 GitHub
 contributors (no bots) with only what they published on GitHub (display name, profile, a LinkedIn
-account linked on the profile; never emails), for the team to check before it publishes. Settings:
+account linked on the profile; never emails), for the team to check before it publishes.
+
+Opt-in LinkedIn suggestions (`HARVEST_PEOPLE_SEARCH=1`; off by default, also in production;
+`backend/src/showroom/agent/people.py`): for each of these authors whose GitHub profile links no
+LinkedIn account, the harvester asks the OpenAI `web_search` tool (cached index only; no
+linkedin.com page is fetched) for their LinkedIn profile. Only `linkedin.com/in/…` URLs that the
+search cites count. A profile is suggested only if its name matches the GitHub name and at least
+two other signals agree with GitHub (company, location, GitHub login or website, the repository
+or hackathon), confirmed by one more search. If several profiles pass, a pairwise judge and a
+Bradley-Terry fit must give the top one a win probability of at least 0.75 against the second.
+Any doubt or error gives no suggestion, and the harvest never fails because of it. A suggestion
+comes last in `links`, labelled "<name> (LinkedIn, unconfirmed)": the team confirms or deletes it
+before it publishes. Max. 6 web searches per person and 25 s for all of them; emails and phone
+numbers never go into a request, and the log holds only counts and fixed codes. Check one GitHub
+user by hand (needs the OpenAI key, not the flag):
+`uv run python -m showroom.agent.people <login> [--repo owner/name]`. Settings:
 
 | Env var | Default | Description |
 |---|---|---|
 | `OPENAI_API_KEY` | – | Needed for repositories without a valid `showroom.yaml` |
 | `OPENAI_HARVEST_MODEL` | `gpt-6-luna` | Model of the draft call; 45 s timeout per call, about 100 s per harvest |
+| `HARVEST_PEOPLE_SEARCH` | off | `1` turns on the LinkedIn suggestions above (at most 25 s more per harvest) |
+| `OPENAI_PEOPLE_MODEL` | `gpt-6-luna` | Model of the LinkedIn suggestions; it must support the `web_search` tool |
 
 ### Projects (showroom cards)
 

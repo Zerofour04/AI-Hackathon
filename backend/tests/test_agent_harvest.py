@@ -4,6 +4,7 @@ import asyncio
 import functools
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -12,6 +13,7 @@ import pytest
 from openai import APIConnectionError, AsyncOpenAI
 
 from showroom.agent import harvest as harvest_module
+from showroom.agent import people
 from showroom.agent.harvest import (
     CODE_FIELDS,
     NOT_DOCUMENTED,
@@ -320,18 +322,20 @@ def test_fetch_errors_become_readable_harvest_errors(monkeypatch, error, message
         harvest("https://github.com/acme/x")
 
 
-def github_api(contributors, users=None, accounts=None, status=200, left="59"):
+def github_api(contributors, users=None, accounts=None, status=200, left="59", repo=None):
     """A fake GitHub REST API: an httpx client on a mock transport, and the requests it got."""
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        """Answer like GitHub: contributors, profiles and social accounts by login."""
+        """Answer like GitHub: contributors, repository, profiles and social accounts by login."""
         requests.append(request)
         if status != 200:
             return httpx.Response(status, json={"message": "API rate limit exceeded"})
         parts = request.url.path.strip("/").split("/")
         if parts[-1] == "contributors":
             body = contributors
+        elif parts[0] == "repos" and len(parts) == 3:
+            body = repo or {}
         elif parts[-1] == "social_accounts":
             body = (accounts or {}).get(parts[1], [])
         else:
@@ -487,6 +491,88 @@ def test_model_error_text_stays_out_of_the_log(repo, caplog):
 
     assert "RuntimeError" in caplog.text
     assert "sk-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("flag", [None, "0", "true"])
+def test_people_search_is_off_unless_the_flag_is_1(monkeypatch, flag):
+    """Default and other values: no repository request, no search, no suggestion."""
+    if flag is None:
+        monkeypatch.delenv(people.FLAG, raising=False)
+    else:
+        monkeypatch.setenv(people.FLAG, flag)
+    monkeypatch.setattr(people, "add_suggestions", lambda *args: pytest.fail("the search ran"))
+    users = {"alice": {"name": "Alice Example"}}
+    http, requests = github_api([contributor("alice", 2)], users=users)
+
+    authors = github_authors(REF, http=http)
+
+    assert len(requests) == 3
+    assert authors == [Author("alice", "Alice Example", "https://github.com/alice")]
+
+
+def test_people_search_runs_only_after_every_profile_was_read(monkeypatch):
+    """Unread social accounts do not mean "no LinkedIn": with few requests left, no search."""
+    monkeypatch.setenv(people.FLAG, "1")
+    monkeypatch.setattr(people, "add_suggestions", lambda *args: pytest.fail("the search ran"))
+    http, requests = github_api([contributor("alice", 2)], left="11")  # 2 profile requests + 10
+
+    assert github_authors(REF, http=http) == [Author("alice", "alice", "https://github.com/alice")]
+    assert len(requests) == 1
+
+
+def test_people_search_adds_unconfirmed_links_after_the_github_links(repo, monkeypatch):
+    """Flag on: one more request for the description; suggestions come last, marked unconfirmed."""
+    monkeypatch.setenv(people.FLAG, "1")
+    calls = []
+
+    def suggest(authors: list[Author], name: str, description: str | None) -> list[Author]:
+        """Record the call and suggest a LinkedIn profile for every author."""
+        calls.append((name, description))
+        url = "https://www.linkedin.com/in/{}"
+        return [replace(author, suggested_linkedin=url.format(author.login)) for author in authors]
+
+    monkeypatch.setattr(people, "add_suggestions", suggest)
+    users = {"alice": {"name": "Alice Example", "company": "@acme", "location": "Berlin"}}
+    about = {"description": "Sorts receipts"}
+    http, requests = github_api([contributor("alice", 2)], users=users, repo=about)
+
+    authors = github_authors(REF, http=http)
+
+    assert requests[-1].url.path == "/repos/acme/Receipt_Sorter"
+    assert calls == [("Receipt_Sorter", "Sorts receipts")]
+    assert (authors[0].company, authors[0].location) == ("@acme", "Berlin")
+    carol = Author("carol", "C" * 150, "https://github.com/carol")
+    carol = replace(carol, suggested_linkedin="https://www.linkedin.com/in/carol")
+    llm = FakeLLM(save(draft()))
+    result = harvest_directory(repo, REF, llm=llm, find_authors=lambda: [*authors, carol])
+
+    assert result.manifest["links"][1:] == [
+        {"label": "Alice Example (GitHub)", "url": "https://github.com/alice"},
+        {"label": "C" * 91 + " (GitHub)", "url": "https://github.com/carol"},
+        {"label": "Docs", "url": "https://example.org/docs"},
+        {
+            "label": "Alice Example (LinkedIn, unconfirmed)",
+            "url": "https://www.linkedin.com/in/alice",
+        },
+        {
+            "label": "C" * 76 + " (LinkedIn, unconfirmed)",
+            "url": "https://www.linkedin.com/in/carol",
+        },
+    ]
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_people_search_without_an_api_key_keeps_the_authors(monkeypatch, caplog):
+    """Flag on but no OpenAI key: the authors come back without suggestions, and no error."""
+    monkeypatch.setenv(people.FLAG, "1")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(people, "openai_api_key", lambda: None)  # no backend/.env key
+    http, _ = github_api([contributor("alice", 2)], users={"alice": {"name": "Alice Example"}})
+
+    authors = github_authors(REF, http=http)
+
+    assert [(author.login, author.suggested_linkedin) for author in authors] == [("alice", None)]
+    assert "OpenAIError" in caplog.text
 
 
 def mock_openai(monkeypatch, arguments: dict) -> list:
