@@ -199,7 +199,8 @@ def _team_contact(m: Manifest) -> list[Contact]:
     if not name:
         return []
     contact = (m.team.contact or "").strip()
-    email = contact if _EMAIL.fullmatch(contact) and len(contact) <= 200 else None
+    # length first: the regex must never see unbounded input
+    email = contact if len(contact) <= 200 and _EMAIL.fullmatch(contact) else None
     return [Contact(name=name, role="Team", email=email)]
 
 
