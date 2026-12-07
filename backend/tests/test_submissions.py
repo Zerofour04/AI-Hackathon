@@ -137,3 +137,31 @@ def test_resubmitting_the_same_repo_cannot_overwrite_a_published_prototype(api):
     assert again.status_code == 200
     limits = api.get("/api/prototypes/meeting-bot").json()["limits"]
     assert limits == ["Updated limit."]
+
+
+def test_spoofed_forwarded_header_is_ignored_outside_a_trusted_proxy(api):
+    for _ in range(5):
+        assert submit(api).status_code == 201
+    spoofed = api.post(
+        "/api/submissions", json={"github_url": URL}, headers={"X-Forwarded-For": "1.2.3.4"}
+    )
+    assert spoofed.status_code == 429
+
+
+def test_basic_harvest_never_uses_the_server_token(monkeypatch):
+    from showroom import harvest
+
+    used_tokens = []
+
+    class FakeClient:
+        def __init__(self, token, max_bytes):
+            used_tokens.append(token)
+            raise harvest.HarvestError("stop")
+
+    monkeypatch.setattr("showroom.ingestion.github.GitHubClient", FakeClient)
+    monkeypatch.setenv("GITHUB_TOKEN", "server-secret")
+    harvest.get_settings.cache_clear()
+    with pytest.raises(harvest.HarvestError):
+        harvest.basic_harvest(URL)
+    harvest.get_settings.cache_clear()
+    assert used_tokens == [None]

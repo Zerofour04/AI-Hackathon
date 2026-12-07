@@ -19,11 +19,15 @@ def get_harvester(request: Request, settings: SettingsDep) -> Harvester:
     return getattr(request.app.state, "harvester", None) or load_harvester(settings.harvester)
 
 
-def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.headers.get("x-real-ip") or (request.client.host if request.client else "")
+def client_ip(request: Request, trust_proxy_headers: bool) -> str:
+    if trust_proxy_headers:
+        real_ip = request.headers.get("x-real-ip")
+        if real_ip:
+            return real_ip.strip()
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",")[-1].strip()
+    return request.client.host if request.client else ""
 
 
 @router.post("", response_model=SubmissionCreated, status_code=status.HTTP_201_CREATED)
@@ -49,9 +53,10 @@ def create_submission(
             conn,
             github_url,
             harvester,
-            client_ip=client_ip(request),
+            client_ip=client_ip(request, settings.trust_proxy_headers),
             ip_secret=settings.admin_token or "showroom",
             per_hour=settings.submissions_per_hour,
+            per_hour_total=settings.submissions_per_hour_total,
         )
     except submissions.RateLimitError as exc:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc

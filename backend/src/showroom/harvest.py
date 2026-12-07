@@ -7,6 +7,9 @@ To plug in a harvester, set HARVESTER to "<module>:<function>", e.g.
 `showroom.agent.harvest:harvest`. The function receives the GitHub URL and returns a
 `HarvestResult`, or raises `HarvestError` with a message that is shown to the team.
 Until then, `basic_harvest` is used: it only works for repos that already have a showroom.yaml.
+
+Security: anyone can submit a URL. A harvester must fetch repositories anonymously (or check
+that the repository is public before using credentials), so it cannot leak private repos.
 """
 
 import importlib
@@ -52,7 +55,9 @@ def basic_harvest(github_url: str) -> HarvestResult:
     from .ingestion.github import GitHubClient, GitHubError, parse_github_url
 
     settings = get_settings()
-    client = GitHubClient(settings.github_token, settings.max_repo_bytes)
+    # Public submissions must never use the server's GITHUB_TOKEN: it could read private
+    # repositories of the token owner. Anonymous access only sees public repositories.
+    client = GitHubClient(None, settings.max_repo_bytes)
     try:
         ref = parse_github_url(github_url)
         sha = client.latest_commit_sha(ref)

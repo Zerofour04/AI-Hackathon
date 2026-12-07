@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,8 +27,12 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
     # Harvester for self-service submissions, as "<module>:<function>" (see showroom/harvest.py).
     harvester: str = "showroom.harvest:basic_harvest"
-    # Public submissions allowed per IP address and hour.
+    # Public submissions allowed per IP address and hour, and in total per hour.
     submissions_per_hour: int = 5
+    submissions_per_hour_total: int = 100
+    # Trust X-Forwarded-For / X-Real-IP for the client IP. Only safe behind a proxy that
+    # overwrites them, such as Vercel (which sets VERCEL=1 at runtime).
+    trust_proxy_headers: bool = bool(os.environ.get("VERCEL"))
     # Upper bound for a downloaded repository tarball.
     max_repo_bytes: int = 50 * 1024 * 1024
 

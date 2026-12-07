@@ -43,6 +43,7 @@ def create_submission(
     client_ip: str,
     ip_secret: str,
     per_hour: int,
+    per_hour_total: int,
 ) -> SubmissionCreated:
     ip_hash = _hash(client_ip, ip_secret)
     since = (_now() - timedelta(hours=1)).isoformat()
@@ -52,6 +53,11 @@ def create_submission(
     ).fetchone()["n"]
     if recent >= per_hour:
         raise RateLimitError(f"at most {per_hour} submissions per hour")
+    total = conn.execute(
+        "SELECT COUNT(*) AS n FROM submissions WHERE created_at > ?", (since,)
+    ).fetchone()["n"]
+    if total >= per_hour_total:
+        raise RateLimitError("too many submissions right now; please try again later")
 
     result, error = _run_harvester(harvester, github_url)
     submission_id = str(uuid.uuid4())
