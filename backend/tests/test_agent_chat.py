@@ -3,6 +3,7 @@
 import asyncio
 import functools
 import json
+import logging
 
 import httpx2
 import pytest
@@ -195,6 +196,21 @@ def test_guard_rejects_calls_outside_the_allow_lists(tool, args, bundle, error):
     """Ids must come from the catalog or the open project's manifest, in the right demo mode."""
     with pytest.raises(ToolError, match=error):
         check_tool_call(tool, args, CATALOG, bundle)
+
+
+def test_rejected_calls_log_no_arguments(caplog):
+    """A rejected call logs a fixed code and a known tool name, never its arguments or error."""
+    secret = "my IBAN is DE89 3704"
+    llm = FakeLLM(
+        [tool_call("open_project", project_id=secret), tool_call(secret)],
+        ["Sorry."],
+    )
+    with caplog.at_level(logging.WARNING, logger="showroom.agent.chat"):
+        collect(messages=ask("Open it"), catalog=CATALOG, llm=llm)
+    assert [record.getMessage() for record in caplog.records] == [
+        "tool_call_rejected: open_project",
+        "tool_call_rejected: unknown tool",
+    ]
 
 
 def test_prototype_info_reads_the_open_project():

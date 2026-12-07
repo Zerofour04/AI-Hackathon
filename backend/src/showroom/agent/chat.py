@@ -109,6 +109,7 @@ TOOLS = [
         "parameters": _params(),
     },
 ]
+TOOL_NAMES = {tool["name"] for tool in TOOLS}
 
 
 class ToolError(Exception):
@@ -263,7 +264,9 @@ def _run_tool(
             raise ToolError("arguments must be a JSON object")
         check_tool_call(call.name, args, catalog, bundle)
     except (ToolError, json.JSONDecodeError) as exc:
-        log.warning("Rejected tool call %s %s: %s", call.name, call.arguments, exc)
+        # Arguments and error texts can hold what the visitor typed: log neither.
+        name = call.name if call.name in TOOL_NAMES else "unknown tool"
+        log.warning("tool_call_rejected: %s", name)
         return None, f"error: {exc}"
     if call.name == "get_prototype_info":
         return None, json.dumps(prototype_facts(bundle), ensure_ascii=False)
