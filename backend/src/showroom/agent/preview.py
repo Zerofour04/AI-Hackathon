@@ -520,29 +520,40 @@ class _ManifestFields(BaseModel):
 def _read_manifest(folder: Path) -> Any:
     """Parse the showroom.yaml of a prototype folder.
 
-    Only a regular file is read, never through a symlink, and at most
-    :data:`_MAX_MANIFEST_BYTES`: its fields can go to the image model, so they must come from
-    inside the folder.
+    The folder and the file are opened without following a symlink, the file must be a regular
+    file, and at most :data:`_MAX_MANIFEST_BYTES` are read: its fields can go to the image
+    model, so they must come from inside the selected folder.
 
     :raises ManifestError: If no manifest can be read that way.
     """
-    for name in MANIFEST_NAMES:
-        try:
-            fd = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            problem = (
-                "is a symlink" if exc.errno == errno.ELOOP else f"cannot be read: {exc.strerror}"
-            )
-            raise ManifestError([f"{name} {problem}"]) from exc
-        with os.fdopen(fd, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise ManifestError([f"{name} is not a regular file"])
-            data = handle.read(_MAX_MANIFEST_BYTES + 1)
-        if len(data) > _MAX_MANIFEST_BYTES:
-            raise ManifestError([f"{name} is larger than {_MAX_MANIFEST_BYTES} bytes"])
-        return yaml.safe_load(data)
+    try:
+        folder_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        # A symlink gives ENOTDIR here, like a plain file does; name the real cause.
+        problem = "is a symlink" if folder.is_symlink() else f"cannot be opened: {exc.strerror}"
+        raise ManifestError([f"the folder {problem}"]) from exc
+    try:
+        for name in MANIFEST_NAMES:
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                problem = (
+                    "is a symlink"
+                    if exc.errno == errno.ELOOP
+                    else f"cannot be read: {exc.strerror}"
+                )
+                raise ManifestError([f"{name} {problem}"]) from exc
+            with os.fdopen(fd, "rb") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise ManifestError([f"{name} is not a regular file"])
+                data = handle.read(_MAX_MANIFEST_BYTES + 1)
+            if len(data) > _MAX_MANIFEST_BYTES:
+                raise ManifestError([f"{name} is larger than {_MAX_MANIFEST_BYTES} bytes"])
+            return yaml.safe_load(data)
+    finally:
+        os.close(folder_fd)
     raise ManifestError(["no showroom.yaml"])
 
 

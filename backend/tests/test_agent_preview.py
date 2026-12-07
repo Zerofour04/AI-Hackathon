@@ -324,3 +324,12 @@ def test_cli_reads_only_small_regular_manifests(tmp_path, monkeypatch, capsys, s
     assert main([str(tmp_path / "real"), "--out", str(tmp_path / "out")]) == 1
     assert "larger than 10 bytes" in capsys.readouterr().err
     assert not any((tmp_path / "out").iterdir())
+
+
+def test_cli_rejects_a_symlinked_folder(tmp_path, capsys, stub_render):
+    """A folder that is a symlink, e.g. to another checkout, is not read."""
+    write_manifest(tmp_path / "real", "real")
+    (tmp_path / "linked").symlink_to(tmp_path / "real", target_is_directory=True)
+    assert main([str(tmp_path / "linked"), "--out", str(tmp_path / "out")]) == 1
+    assert "the folder is a symlink" in capsys.readouterr().err
+    assert not any((tmp_path / "out").iterdir())
