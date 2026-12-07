@@ -11,8 +11,9 @@ docs/PROJECT.md §8).
 4. One strict tool call on the shared OpenAI client (:mod:`showroom.agent.llm`) fills a
    captured-mode draft. The tool schema is derived from :class:`~showroom.manifest.schema.Manifest`.
 5. Code sets the fields that the model must not guess (id, demo, docs), removes emails, adds the
-   top GitHub contributors (:func:`github_authors`) before the contacts and links of the docs,
-   and checks the draft with :func:`~showroom.submissions.validate_draft`. Open problems go
+   top GitHub contributors (:func:`github_authors`) before the contacts and links of the docs
+   (opt-in: unconfirmed LinkedIn suggestions after them, :mod:`showroom.agent.people`), and
+   checks the draft with :func:`~showroom.submissions.validate_draft`. Open problems go
    back to the model once; the team fixes the rest in the editor.
 """
 
@@ -48,6 +49,7 @@ from ..manifest.loader import ManifestError, find_manifest
 from ..manifest.schema import Contact, Link, Manifest
 from ..models import AssetFile, Diagram, Document
 from ..submissions import validate_draft
+from . import people
 from .llm import LLMClient, OpenAIClient, ToolCall, openai_api_key
 
 log = logging.getLogger(__name__)
@@ -160,12 +162,23 @@ class Author:
     :param name: Display name, or the login.
     :param profile: GitHub profile URL.
     :param linkedin: LinkedIn URL from the social accounts of the profile, if any.
+    :param company: Company field of the profile (for the people search).
+    :param location: Location field of the profile (for the people search).
+    :param blog: Website field of the profile (for the people search).
+    :param bio: Bio of the profile (for the people search).
+    :param suggested_linkedin: An unconfirmed LinkedIn profile from the opt-in people search
+        (:mod:`showroom.agent.people`); the team confirms or deletes it.
     """
 
     login: str
     name: str
     profile: str
     linkedin: str | None = None
+    company: str | None = None
+    location: str | None = None
+    blog: str | None = None
+    bio: str | None = None
+    suggested_linkedin: str | None = None
 
 
 class _Contributor(BaseModel):
@@ -181,6 +194,10 @@ class _Profile(BaseModel):
 
     name: str | None = None
     html_url: str | None = None
+    company: str | None = None
+    location: str | None = None
+    blog: str | None = None
+    bio: str | None = None
 
 
 class _SocialAccount(BaseModel):
@@ -190,9 +207,16 @@ class _SocialAccount(BaseModel):
     url: str
 
 
+class _Repository(BaseModel):
+    """The field of ``GET /repos/{owner}/{repo}`` that the people search uses."""
+
+    description: str | None = None
+
+
 _CONTRIBUTORS = TypeAdapter(list[_Contributor])
 _PROFILE = TypeAdapter(_Profile)
 _SOCIAL_ACCOUNTS = TypeAdapter(list[_SocialAccount])
+_REPOSITORY = TypeAdapter(_Repository)
 
 
 def harvest(github_url: str) -> HarvestResult:
@@ -470,7 +494,7 @@ def _complete_draft(
 
     :param draft: The model's arguments: Manifest fields without :data:`CODE_FIELDS`.
     :param images: Paths of the harvested images; every step shows one of them.
-    :param authors: GitHub authors; they come after the contacts and links of the docs.
+    :param authors: GitHub authors; their contacts and links come before those of the docs.
     """
     manifest = {key: value for key, value in draft.items() if key not in CODE_FIELDS}
     team = draft.get("team") or {}
@@ -508,20 +532,30 @@ def _contacts(found: list[dict], authors: list[Author]) -> list[dict]:
 
 
 def _links(found: list[dict], ref: RepoRef, authors: list[Author]) -> list[dict]:
-    """The repository, one link per GitHub author, then the links of the docs; no repeated URLs.
+    """The repository, the GitHub authors, the docs' links, then LinkedIn suggestions; no repeats.
 
     This order is the priority when the schema's cap cuts the list. An author's link is the
-    LinkedIn account if the profile names one, else the profile itself.
+    LinkedIn account if the profile names one, else the profile itself. A suggestion of the
+    opt-in people search is only a guess, so it comes last and says "unconfirmed".
     """
     links = [{"label": "GitHub", "url": ref.canonical_url}]
     for author in authors:
         site, url = ("LinkedIn", author.linkedin) if author.linkedin else ("GitHub", author.profile)
-        suffix = f" ({site})"
-        name = author.name[: _max_length(Link, "label") - len(suffix)]
-        links.append({"label": name + suffix, "url": url})
+        links.append(_author_link(author.name, site, url))
     links += found
+    links += [
+        _author_link(author.name, "LinkedIn, unconfirmed", author.suggested_linkedin)
+        for author in authors
+        if author.suggested_linkedin
+    ]
     limit = _max_length(Manifest, "links")
     return _unique(links, lambda link: link["url"].rstrip("/").casefold(), limit)
+
+
+def _author_link(name: str, site: str, url: str) -> dict:
+    """A link labelled "<name> (<site>)"; the name is cut to fit the schema's label length."""
+    suffix = f" ({site})"
+    return {"label": name[: _max_length(Link, "label") - len(suffix)] + suffix, "url": url}
 
 
 def _unique(items: list[dict], key: Callable[[dict], str], limit: int) -> list[dict]:
@@ -708,9 +742,14 @@ def github_authors(ref: RepoRef, http: httpx.Client | None = None) -> list[Autho
     """The top contributors of the repository, with the contact routes that they published.
 
     Only public GitHub data, fetched anonymously like the download: the contributors list, the
-    display name and profile URL, and a LinkedIn account that the profile links. No emails, no
-    other sites. At most 11 requests, 5 s each and 20 s in total. Any error (rate limit, 404,
-    timeout, bad JSON) ends the lookup with what it has, so it never fails the harvest.
+    profile (display name, profile URL; company, location, website and bio for the people search)
+    and a LinkedIn account that the profile links. No emails. At most 11 requests, 5 s each and
+    20 s in total. Any error (rate limit, 404, timeout, bad JSON) ends the lookup with what it
+    has, so it never fails the harvest.
+
+    With ``HARVEST_PEOPLE_SEARCH=1`` and every social account read, one more request reads the
+    repository description, and :func:`showroom.agent.people.add_suggestions` suggests unconfirmed
+    LinkedIn profiles (its own budget; it never raises).
 
     :param ref: The repository.
     :param http: Client for the GitHub API; default: a new anonymous client.
@@ -725,17 +764,17 @@ def github_authors(ref: RepoRef, http: httpx.Client | None = None) -> list[Autho
     try:
         path = f"/repos/{ref.owner}/{ref.repo}/contributors"
         response = _github_get(client, path, deadline, per_page=10)
-        people = [
+        contributors = [
             person
             for person in _CONTRIBUTORS.validate_json(response.content)
             if person.type != "Bot"
             and not person.login.endswith("[bot]")
             and _LOGIN.fullmatch(person.login)
         ]
-        people.sort(key=lambda person: person.contributions, reverse=True)
+        contributors.sort(key=lambda person: person.contributions, reverse=True)
         authors = [
             Author(person.login, person.login, f"https://github.com/{person.login}")
-            for person in people[:MAX_AUTHORS]
+            for person in contributors[:MAX_AUTHORS]
         ]
         left = response.headers.get("x-ratelimit-remaining")
         if left is not None and int(left) < 2 * len(authors) + RATE_LIMIT_RESERVE:
@@ -748,10 +787,15 @@ def github_authors(ref: RepoRef, http: httpx.Client | None = None) -> list[Autho
                 author,
                 name=" ".join((profile.name or "").split()) or author.login,
                 profile=_http_url(profile.html_url) or author.profile,
+                **profile.model_dump(include={"company", "location", "blog", "bio"}),
             )
             response = _github_get(client, f"/users/{author.login}/social_accounts", deadline)
             accounts = _SOCIAL_ACCOUNTS.validate_json(response.content)
             authors[index] = replace(author, linkedin=_linkedin(accounts))
+        if people.enabled():  # only now: an unread social account would look like "no LinkedIn"
+            response = _github_get(client, f"/repos/{ref.owner}/{ref.repo}", deadline)
+            description = _REPOSITORY.validate_json(response.content).description
+            authors = people.add_suggestions(authors, ref.repo, description)
     except (httpx.HTTPError, ValueError, TimeoutError) as exc:
         log.info(
             "Harvest: the author lookup stopped (%s); %d authors kept",
