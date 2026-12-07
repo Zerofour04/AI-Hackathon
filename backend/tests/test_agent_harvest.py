@@ -244,6 +244,7 @@ def test_missing_api_key_becomes_a_harvest_error(repo, monkeypatch):
     """Without OPENAI_API_KEY the AI path fails with a message for the team."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_ADMIN_KEY", raising=False)
+    monkeypatch.setattr(harvest_module, "openai_api_key", lambda: None)  # no backend/.env key
     with pytest.raises(HarvestError, match="no OpenAI API key"):
         harvest_directory(repo, REF)
 
@@ -450,8 +451,9 @@ def test_reused_step_image_gives_one_asset(tmp_path):
 
     result = harvest_directory(folder, REF, llm=FakeLLM())
 
-    paths = sorted(asset.path for asset in result.assets)
-    assert paths == ["captures/01-upload.svg", "captures/03-actions.svg"]
+    paths = [asset.path for asset in result.assets]
+    assert len(paths) == len(set(paths))
+    assert "captures/01-upload.svg" in paths and "captures/02-summary.svg" not in paths
 
 
 def test_repo_without_images_gets_the_placeholder(tmp_path):

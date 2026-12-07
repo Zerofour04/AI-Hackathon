@@ -48,7 +48,7 @@ from ..manifest.loader import ManifestError, find_manifest
 from ..manifest.schema import Contact, Link, Manifest
 from ..models import AssetFile, Diagram, Document
 from ..submissions import validate_draft
-from .llm import LLMClient, OpenAIClient, ToolCall
+from .llm import LLMClient, OpenAIClient, ToolCall, openai_api_key
 
 log = logging.getLogger(__name__)
 
@@ -353,8 +353,10 @@ async def _ask(llm: LLMClient | None, prompt: str, finish: Finish, deadline: flo
     """Run :func:`_rounds` on ``llm``, or on a new shared OpenAI client that is closed after."""
     if llm is not None:
         return await _rounds(llm, prompt, finish, deadline)
+    key = openai_api_key()  # the environment, else backend/.env, as for the chat agent
+    options = {"api_key": key.get_secret_value()} if key else {}
     try:
-        sdk = AsyncOpenAI(timeout=LLM_TIMEOUT_S, max_retries=0)
+        sdk = AsyncOpenAI(timeout=LLM_TIMEOUT_S, max_retries=0, **options)
     except OpenAIError as exc:
         raise HarvestError(
             "The AI harvester is not set up on this server (no OpenAI API key). Add a "
