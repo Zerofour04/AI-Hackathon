@@ -633,7 +633,7 @@ async def _print_reply(
     ]
     messages = [ChatMessage(role="user", content=question)]
     bundle = bundles.get(project) if project else None
-    async for item in run_agent(messages, catalog, bundle, {}, None):
+    async for item in run_agent(messages, catalog, bundle, {}, None, bundle_of=bundles.get):
         if isinstance(item, TextDelta):
             print(item.delta, end="", flush=True)
         else:

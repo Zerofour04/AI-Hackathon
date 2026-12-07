@@ -27,6 +27,7 @@ from showroom.agent.chat import (
 )
 from showroom.agent.llm import OpenAIClient, ToolCall
 from showroom.chat import CatalogEntry, Command, TextDelta
+from showroom.config import Settings
 from showroom.db import connect
 from showroom.models import ChatMessage, Diagram, Document, Memory
 
@@ -704,6 +705,26 @@ def test_cli_prints_text_and_commands(monkeypatch, capsys):
     assert capsys.readouterr().out == f"Here are the costs.\n[action] {command}\n\n"
     context = llm.calls[0]["transcript"][1]["content"]
     assert "No ERP integration (SAP, DATEV) yet" in context and '"topic": "Finance"' in context
+
+
+def test_cli_switches_projects_without_a_database(tmp_path, monkeypatch, capsys):
+    """The command line takes a project that the view switches to from the samples too."""
+    llm = FakeLLM(
+        [tool_call("open_project", project_id="invoice-ai")],
+        [tool_call("show_diagram", diagram_index=0)],
+        [],
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(chat, "OpenAIClient", lambda: llm)
+    monkeypatch.setattr(
+        chat, "get_settings", lambda: Settings(data_dir=tmp_path, database_url=None)
+    )
+    assert chat.main(["How does Invoice AI work?"]) == 0
+    assert (
+        '[action] {"type": "showDiagram", "id": "invoice-ai", "index": 0}'
+        in capsys.readouterr().out
+    )
+    assert not any(tmp_path.iterdir())  # no database was opened
 
 
 def test_cli_without_api_key_fails_clearly(tmp_path, monkeypatch, capsys):
