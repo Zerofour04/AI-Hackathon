@@ -39,7 +39,7 @@ def test_preview_url_comes_from_the_manifest():
         Project.from_manifest(manifest).preview_url == "/api/assets/invoice-ai/assets/preview.gif"
     )
     assert "assets/preview.gif" in manifest.referenced_files()
-    assert Project.from_manifest(load_manifest(repo)).preview_url is None
+    assert Project.from_manifest(manifest.model_copy(update={"preview": None})).preview_url is None
 
 
 def test_free_text_team_contact_does_not_break_the_card():
