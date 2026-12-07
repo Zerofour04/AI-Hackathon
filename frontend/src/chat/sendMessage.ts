@@ -37,9 +37,12 @@ export interface SseEvent {
   data: string
 }
 
-/** Splits the complete events off a Server-Sent Events buffer; "rest" is the incomplete tail. */
+/**
+ * Splits the complete events off a Server-Sent Events buffer; "rest" is the incomplete tail.
+ * Lines end with LF or CRLF; a CR at the end of a chunk stays in "rest" until its LF arrives.
+ */
 export function splitSse(buffer: string): { events: SseEvent[]; rest: string } {
-  const blocks = buffer.split('\n\n')
+  const blocks = buffer.replace(/\r\n/g, '\n').split('\n\n')
   const rest = blocks.pop() ?? ''
   const events = blocks.map((block) => {
     let event = 'message'
@@ -53,6 +56,9 @@ export function splitSse(buffer: string): { events: SseEvent[]; rest: string } {
   return { events, rest }
 }
 
+/** The first `max` code points of `text`: the route counts code points, and half an emoji is invalid. */
+const firstCodePoints = (text: string, max: number) => Array.from(text).slice(0, max).join('')
+
 /** The request: the chat, the open project if the backend knows it, and its tour step. */
 function requestBody(history: ChatTurn[], { projects, state }: ChatContext) {
   const openId = state.tour?.projectId ?? state.selectedId
@@ -63,7 +69,7 @@ function requestBody(history: ChatTurn[], { projects, state }: ChatContext) {
     messages: history
       .filter((turn) => turn.content.trim() !== '')
       .slice(-MAX_TURNS)
-      .map((turn) => ({ role: turn.role, content: turn.content.slice(0, MAX_CONTENT) })),
+      .map((turn) => ({ role: turn.role, content: firstCodePoints(turn.content, MAX_CONTENT) })),
     prototype_id: open?.manifest.id ?? null,
     demo_state: step ? { current_step: step.id } : {},
   }
