@@ -4,7 +4,8 @@ The harvester calls :func:`add_suggestions` only if ``HARVEST_PEOPLE_SEARCH=1``
 (:func:`enabled`), and only for authors whose GitHub profile was read and links no LinkedIn
 account (docs/PROJECT.md §8).
 A suggestion is one ``https://www.linkedin.com/in/<slug>`` URL. The draft labels it
-"(LinkedIn, unconfirmed)", and the team confirms or deletes it before publishing.
+"(LinkedIn, unconfirmed)" (:data:`showroom.harvest.UNCONFIRMED_LINKEDIN`); publishing leaves it
+out until the team confirms it.
 
 Safeguards: candidate URLs come only from the ``url_citation`` annotations of the OpenAI
 ``web_search`` tool, never from the model's own text. This code fetches no linkedin.com page,

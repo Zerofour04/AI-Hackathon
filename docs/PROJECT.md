@@ -305,10 +305,13 @@ two other signals agree with GitHub (company, location, GitHub login or website,
 or hackathon), confirmed by one more search. If several profiles pass, a pairwise judge and a
 Bradley-Terry fit must give the top one a win probability of at least 0.75 against the second.
 Any doubt or error gives no suggestion, and the harvest never fails because of it. A suggestion
-comes last in `links`, labelled "<name> (LinkedIn, unconfirmed)": the team confirms or deletes it
-before it publishes. Max. 6 web searches per person and 25 s for all of them; emails and phone
-numbers never go into a request, and the log holds only counts and fixed codes. Check one GitHub
-user by hand (needs the OpenAI key, not the flag):
+comes last in `links`, labelled "<name> (LinkedIn, unconfirmed)" (`UNCONFIRMED_LINKEDIN` in
+`backend/src/showroom/harvest.py`). Publishing, also auto-publish, leaves out every link with
+this marker: the prototype goes live without the guess, and the draft keeps it. To confirm it,
+the team changes the label to "<name> (LinkedIn)" (`PUT /api/submissions/{id}`) and publishes
+again; to reject it, the team deletes the link. Max. 6 web searches per person and 25 s for all
+of them; emails and phone numbers never go into a request, and the log holds only counts and
+fixed codes. Check one GitHub user by hand (needs the OpenAI key, not the flag):
 `uv run python -m showroom.agent.people <login> [--repo owner/name]`. Settings:
 
 | Env var | Default | Description |
