@@ -131,8 +131,9 @@ def publish(conn: Connection, submission_id: str) -> SubmissionView:
         raise PublishError(view.problems)
 
     manifest = Manifest.model_validate(view.manifest)
-    owner = store.get_source(conn, manifest.id)
-    if owner and owner.url != view.github_url:
+    # Only the submission that first published a prototype may update it. Matching the
+    # GitHub URL is not enough: anyone can submit a public repository.
+    if store.get_source(conn, manifest.id) and _publisher(conn, manifest.id) != submission_id:
         raise PublishError(
             [f"id '{manifest.id}' is already used by another prototype; choose another id"],
             conflict=True,
@@ -183,6 +184,15 @@ def _run_harvester(
     except Exception:
         log.exception("Harvester crashed for %s", github_url)
         return None, "the harvest failed unexpectedly; please try again later"
+
+
+def _publisher(conn: Connection, prototype_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT id FROM submissions WHERE prototype_id = ? AND status = 'published'"
+        " ORDER BY created_at LIMIT 1",
+        (prototype_id,),
+    ).fetchone()
+    return row["id"] if row else None
 
 
 def _asset_paths(conn: Connection, submission_id: str) -> list[str]:

@@ -9,7 +9,10 @@ from showroom.config import REPO_ROOT, Settings
 # Tests always run against SQLite; set TEST_DATABASE_URL to also run them against Postgres.
 # Warning: all showroom tables in that database are dropped.
 BACKENDS = ["sqlite"] + (["postgres"] if os.environ.get("TEST_DATABASE_URL") else [])
-TABLES = "submission_assets, submissions, events, memory, visitors, assets, diagrams, documents, prototypes"
+TABLES = (
+    "submission_assets, submissions, events, memory, visitors, assets, diagrams, documents,"
+    " prototypes"
+)
 
 
 def make_settings(backend: str, tmp_path, **overrides) -> Settings:

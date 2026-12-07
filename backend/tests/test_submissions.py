@@ -114,3 +114,26 @@ def test_rate_limit_per_ip(api):
     for _ in range(5):
         assert submit(api).status_code == 201
     assert submit(api).status_code == 429
+
+
+def test_resubmitting_the_same_repo_cannot_overwrite_a_published_prototype(api):
+    def publish_new(limits):
+        body = submit(api).json()
+        headers = {"X-Edit-Token": body["edit_token"]}
+        draft = DRAFT | {"limits": limits}
+        api.put(f"/api/submissions/{body['id']}", json={"manifest": draft}, headers=headers)
+        return body, headers, api.post(f"/api/submissions/{body['id']}/publish", headers=headers)
+
+    first, first_headers, response = publish_new(["Original limit."])
+    assert response.status_code == 200
+
+    _, _, attack = publish_new(["Hijacked."])
+    assert attack.status_code == 409
+
+    # The original team can still update its own prototype
+    draft = DRAFT | {"limits": ["Updated limit."]}
+    api.put(f"/api/submissions/{first['id']}", json={"manifest": draft}, headers=first_headers)
+    again = api.post(f"/api/submissions/{first['id']}/publish", headers=first_headers)
+    assert again.status_code == 200
+    limits = api.get("/api/prototypes/meeting-bot").json()["limits"]
+    assert limits == ["Updated limit."]
