@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Command } from '../actions/commands'
+import { assetUrl } from '../api/client'
 import type { Project } from '../data/types'
 import { MermaidDiagram } from '../diagrams/MermaidDiagram'
 
@@ -12,6 +13,8 @@ interface Props {
 /** Facts about one project, readable in under five minutes. */
 export function DetailPanel({ project, color, run }: Props) {
   const { manifest: m, meta, diagrams } = project
+  // Only backend projects have assets; the dummy projects have no preview.
+  const preview = project.origin === 'api' && m.preview ? assetUrl(m.id, m.preview) : null
   return (
     <aside
       key={m.id}
@@ -41,8 +44,15 @@ export function DetailPanel({ project, color, run }: Props) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-        <h2 className="mt-3 text-2xl font-semibold tracking-tight text-white">{m.name}</h2>
-        <p className="mt-2 text-[15px] leading-relaxed text-slate-300">{m.one_liner}</p>
+        <div className="mt-3 flex items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl font-semibold tracking-tight text-white">{m.name}</h2>
+            <p className="mt-2 text-[15px] leading-relaxed text-slate-300">{m.one_liner}</p>
+          </div>
+          {preview && (
+            <img src={preview} alt={`${m.name} preview`} loading="lazy" className="h-28 w-28 shrink-0 rounded-2xl" />
+          )}
+        </div>
 
         <button
           onClick={() => run({ type: 'startTour', id: m.id })}
