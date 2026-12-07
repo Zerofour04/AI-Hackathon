@@ -1,0 +1,31 @@
+# Smoke check of the deployed app after each successful production deploy.
+# Vercel deploys every push to main and reports it as a GitHub deployment status.
+# Needs no secrets: it calls the public production URL (scripts/smoke.sh).
+name: Smoke
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Base URL of the deployed app
+        default: https://ai-hackathon-ashy-five.vercel.app
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    # Preview deployments can need a login, so only production is checked.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       startsWith(github.event.deployment.environment, 'Production'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke check
+        env:
+          BASE_URL: ${{ inputs.base_url || github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+        run: bash scripts/smoke.sh "$BASE_URL"
