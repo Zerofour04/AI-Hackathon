@@ -372,6 +372,13 @@ def test_one_budget_bounds_the_prompt():
     assert "t" * (chat.DIAGRAM_TITLE_CHARS + 1) not in prompt
 
 
+def test_a_long_text_field_cannot_cut_the_limits():
+    """The limits come first in the facts, so a cut to the facts budget keeps them."""
+    manifest = LIVE.manifest.model_copy(update={"problem": "p" * 10_000})
+    context = chat.build_context(CATALOG, LIVE.model_copy(update={"manifest": manifest}))
+    assert "No ERP integration (SAP, DATEV) yet; export is CSV only." in context
+
+
 def test_tool_results_are_bounded():
     """A tool error names only a few valid ids, and get_prototype_info cuts long facts."""
     catalog = CATALOG + [

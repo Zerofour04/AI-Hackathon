@@ -267,7 +267,9 @@ def prototype_facts(bundle: ContextBundle) -> dict:
     :param bundle: The project.
     """
     m = bundle.manifest
-    facts = m.model_dump(mode="json", exclude_none=True, include=FACT_FIELDS)
+    # id and limits first, so that a cut to FACTS_CHARS never drops the limits
+    facts = {"id": m.id, "limits": m.limits}
+    facts |= m.model_dump(mode="json", exclude_none=True, include=FACT_FIELDS)
     return facts | {
         "demo_mode": m.demo.mode,
         "steps": [step.model_dump(include={"id", "title", "explanation"}) for step in m.steps],
