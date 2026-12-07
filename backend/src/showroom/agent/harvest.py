@@ -354,9 +354,10 @@ def harvest_directory(
     image_files = {image.path: repo_dir / image.path for image in images}
     image_files = image_files or {PLACEHOLDER.name: PLACEHOLDER}
     image_paths = list(image_files)
-    # The lookup takes up to AUTHORS_BUDGET_S: only if a full model call still fits after it.
+    # The lookup (with the opt-in people search) runs only if a full model call still fits after it.
+    lookup_s = AUTHORS_BUDGET_S + (people.BUDGET_S if people.enabled() else 0.0)
     authors = []
-    if find_authors and deadline - time.monotonic() >= AUTHORS_BUDGET_S + LLM_TIMEOUT_S:
+    if find_authors and deadline - time.monotonic() >= lookup_s + LLM_TIMEOUT_S:
         authors = find_authors()
     prompt = _prompt(ref, documents, images, _manifest_note(manifest_text, manifest_problems))
     finish = functools.partial(

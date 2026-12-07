@@ -969,3 +969,19 @@ def test_a_claim_may_start_with_a_pronoun_that_the_docs_lack(repo):
     result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments)))
 
     assert result.manifest["problem"] == "They lose hours sorting receipts."
+
+
+def test_authors_with_the_people_search_need_its_time_too(repo, monkeypatch):
+    """With HARVEST_PEOPLE_SEARCH the lookup can take 25 s more before the model call."""
+    monkeypatch.setattr(people, "enabled", lambda: True)
+    looked_up = []
+
+    harvest_directory(
+        repo,
+        REF,
+        llm=FakeLLM(save(draft())),
+        deadline=time.monotonic() + 80,  # enough for 20 s + 45 s, not for 25 s more
+        find_authors=lambda: looked_up.append(True) or [],
+    )
+
+    assert looked_up == []
