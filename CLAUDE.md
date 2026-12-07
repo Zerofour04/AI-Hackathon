@@ -66,3 +66,15 @@ Backend (`cd backend`):
 - `uv run pytest` / `uv run ruff check .` / `uv run ruff format .`
 
 Backend layout (`backend/src/showroom/`): `manifest/` (schema, loader), `ingestion/` (GitHub tarball download, extraction of docs, Mermaid and assets), `store.py` (SQLite access), `models.py` (API models incl. `ContextBundle`), `api/` (routes), `agent/` (Alex). All routes live under `/api`; captured images are served at `/api/assets/{prototype_id}/{path}`.
+
+## Team sync (auto-pull)
+
+`scripts/git-autopull.sh` fetches, then fast-forwards the checked-out branch to its upstream, like `git pull --ff-only`. It never merges or rebases, and never replaces local, untracked or ignored files: if a pull is not safe, it logs the reason and changes nothing.
+
+- Install (Linux and macOS): `scripts/git-autopull.sh install`. Other cron lines stay. After you move the repo, run it again and delete the old line.
+- Log: `~/.cache/git-autopull/AI-Hackathon.log` (named after the repo folder), only pulls and failures.
+- Check auth the way cron runs it (a prompt means that cron fails): `env -i HOME="$HOME" PATH=/usr/bin:/bin /bin/sh scripts/git-autopull.sh "$PWD"`
+- Stop: `crontab -e` and delete the line.
+- Cron has no ssh-agent: an SSH key with a passphrase fails. Use a key without a passphrase, or HTTPS with a credential helper.
+- macOS may block cron for repos under Desktop, Documents or Downloads. Then give `/usr/sbin/cron` Full Disk Access, or move the repo.
+- For agents: while the cron line is installed, the checked-out branch can fast-forward in the background.
