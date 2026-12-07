@@ -73,11 +73,29 @@ def test_openai_embedder_raises_on_http_error(status):
         embedder.embed("hello")
 
 
-@pytest.mark.parametrize("body", [{"data": []}, {"data": [{"embedding": [1.0, 2.0]}]}])
-def test_openai_embedder_rejects_malformed_response(body):
-    """A 2xx answer without a vector of the requested length raises ValueError."""
-    embedder = mock_embedder(lambda r: httpx.Response(200, json=body), api_key="k", dimension=3)
-    with pytest.raises(ValueError, match="malformed"):
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'{"data": []}',
+        b'{"data": [{"embedding": [1.0, 2.0]}]}',
+        b'{"data": [{"embedding": "123"}]}',
+        b'{"data": [{"embedding": ["NaN", 1.0, 2.0]}]}',
+        b'{"data": [{"embedding": [true, 1.0, 2.0]}]}',
+        b'{"data": [{"embedding": [Infinity, 1.0, 2.0]}]}',
+        b'{"data": [{"embedding": [NaN, 1.0, 2.0]}]}',
+        b'{"data": [{"embedding": [1' + b"0" * 400 + b", 1.0, 2.0]}]}",
+    ],
+    ids=["no-vector", "short", "string", "nan-string", "bool", "infinity", "nan", "huge-int"],
+)
+def test_openai_embedder_rejects_malformed_response(content):
+    """A 2xx answer without a list of 3 finite numbers raises ValueError.
+
+    :param content: Raw response body; Python's JSON parser also reads ``NaN`` and ``Infinity``.
+    """
+    embedder = mock_embedder(
+        lambda request: httpx.Response(200, content=content), api_key="k", dimension=3
+    )
+    with pytest.raises(ValueError, match="malformed embeddings response"):
         embedder.embed("hello")
 
 

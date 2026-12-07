@@ -5,6 +5,7 @@
 """
 
 import os
+import sys
 from typing import Protocol
 
 import httpx
@@ -68,18 +69,33 @@ class OpenAIEmbedder:
         :param text: Text to embed.
         :returns: Vector of :attr:`dimension` floats.
         :raises httpx.HTTPStatusError: If the API answers with a non-2xx status.
-        :raises ValueError: If the answer holds no vector of length :attr:`dimension`.
+        :raises ValueError: If the answer holds no list of :attr:`dimension` finite numbers.
         """
         response = self._client.post(
             "/embeddings", json={"model": self.model, "input": text, "dimensions": self.dimension}
         )
         response.raise_for_status()
         try:
-            vector = [float(x) for x in response.json()["data"][0]["embedding"]]
+            raw = response.json()["data"][0]["embedding"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ValueError(f"malformed embeddings response: {exc!r}") from exc
-        if len(vector) != self.dimension:
+        if not isinstance(raw, list) or len(raw) != self.dimension:
             raise ValueError(
-                f"malformed embeddings response: {len(vector)} floats, expected {self.dimension}"
+                f"malformed embeddings response: expected a list of {self.dimension} numbers"
             )
-        return vector
+        if not all(map(_is_finite_number, raw)):
+            raise ValueError("malformed embeddings response: a value is not a finite number")
+        return [float(x) for x in raw]
+
+
+def _is_finite_number(value: object) -> bool:
+    """Tell whether a parsed JSON value is a number that converts to a finite float.
+
+    :param value: Parsed JSON value.
+    :returns: ``False`` for strings such as ``"NaN"``, for ``bool`` (an ``int`` subclass),
+        for NaN and infinities, and for integers too large for a float.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    # The comparison is exact for ints; math.isfinite() raises OverflowError for a huge int.
+    return abs(value) <= sys.float_info.max
