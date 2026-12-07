@@ -300,11 +300,27 @@ def _tour_after(command: dict, tour: str | None) -> str | None:
     return tour
 
 
+def _active_after(command: dict, active: str | None) -> str | None:
+    """Return the project that the UI shows after the frontend applies ``command`` (commands.ts)."""
+    match command["type"]:
+        case "openDetail" | "startTour":
+            return command["id"]
+        case "closeDetail":
+            return None
+    return active
+
+
 def _run_tool(
-    call: ToolCall, catalog: list[CatalogEntry], bundle: ContextBundle | None, tour: str | None
+    call: ToolCall,
+    catalog: list[CatalogEntry],
+    bundle: ContextBundle | None,
+    tour: str | None,
+    active: str | None,
 ) -> tuple[dict | None, str]:
     """Check and run one tool call (parameters: see :func:`check_tool_call`).
 
+    :param active: ID of the project that the UI shows now; it differs from the bundle's after
+        a switch in this turn.
     :returns: The UI command (``None`` if rejected or read-only) and the result for the model.
     """
     try:
@@ -312,6 +328,14 @@ def _run_tool(
         if not isinstance(args, dict):
             raise ToolError("arguments must be a JSON object")
         check_tool_call(call.name, args, catalog, bundle, tour)
+        # The diagrams are the bundle's: showDiagram would reselect that project in the UI.
+        if call.name == "show_diagram" and active != bundle.manifest.id:
+            raise ToolError(
+                "no project is open"
+                if active is None
+                else "the diagrams of the newly opened project are available from the visitor's "
+                "next message"
+            )
         if call.name == "get_prototype_info":
             facts = json.dumps(prototype_facts(bundle), ensure_ascii=False)
             return None, _cut(facts, FACTS_CHARS)
@@ -484,6 +508,7 @@ async def run_agent(
     ]
     deadline = asyncio.get_running_loop().time() + TURN_SECONDS
     tour = bundle.manifest.id if _current_step(bundle, demo_state) else None
+    active = bundle.manifest.id if bundle else None
     separator = ""  # keeps the texts of two rounds apart
     for round_ in range(MAX_TOOL_ROUNDS + 1):
         results = []
@@ -491,9 +516,10 @@ async def run_agent(
         reply = llm.stream(transcript, TOOLS, allow_tools=round_ < MAX_TOOL_ROUNDS)
         async for item in _until(deadline, reply):
             if isinstance(item, ToolCall):
-                command, output = _run_tool(item, catalog, bundle, tour)
+                command, output = _run_tool(item, catalog, bundle, tour, active)
                 if command:
                     tour = _tour_after(command, tour)
+                    active = _active_after(command, active)
                     yield command
                 results.append(llm.tool_result(item, output))
             elif item:

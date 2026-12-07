@@ -245,6 +245,33 @@ def test_the_demo_state_tells_whether_a_tour_runs(step, runs):
     assert items == [*shown, {"type": "openDetail", "id": "invoice-ai"}]
 
 
+@pytest.mark.parametrize(
+    ("switch", "error"),
+    [
+        (tool_call("open_project", project_id="meeting-notes"), "newly opened project"),
+        (tool_call("start_tour", project_id="meeting-notes"), "newly opened project"),
+        (tool_call("close_detail"), "no project is open"),
+    ],
+)
+def test_show_diagram_after_a_project_switch_in_the_turn_is_rejected(switch, error):
+    """The bundle is Invoice AI's: after a switch in the turn, its diagrams are not on screen.
+
+    Before the fix, showDiagram named invoice-ai and the frontend reselected it.
+    """
+    diagram = tool_call("show_diagram", diagram_index=0)
+    llm = FakeLLM([diagram, switch, diagram], ["Done."])
+    question = ask("Open Meeting Notes and show me how it works")
+
+    items = collect(messages=question, catalog=CATALOG, bundle=LIVE, llm=llm)
+
+    commands = [item for item in items if isinstance(item, dict)]
+    shown = {"type": "showDiagram", "id": "invoice-ai", "index": 0}  # the normal case still works
+    assert commands == [shown, to_wire(switch.name, json.loads(switch.arguments))]
+    outputs = [result["output"] for result in llm.calls[1]["transcript"][-3:]]
+    assert outputs[:2] == ["ok", "ok"]
+    assert outputs[2].startswith("error: ") and error in outputs[2]
+
+
 def test_rejected_calls_log_no_arguments(caplog):
     """A rejected call logs a fixed code and a known tool name, never its arguments or error."""
     secret = "my IBAN is DE89 3704"
