@@ -79,6 +79,8 @@ MAX_DOC_SHARE = 30_000
 """Text of one doc, so that a long README leaves room for the FAQ."""
 MIN_DOC_CHARS = 1_000
 """No further doc is added when less of the budget is left."""
+MAX_HEADING_CHARS = 300
+"""Heading lines of a download are cut at this length (see :func:`_defuse_headings`)."""
 MAX_IMAGES = 5
 MAX_STEPS = 5
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
@@ -161,6 +163,8 @@ _HINTS = {
 _MARKDOWN_IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)")
 _HTML_IMAGE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _HTML_ATTRIBUTE = re.compile(r"""(?<![\w-])(src|alt)\s*=\s*["']([^"']*)["']""", re.IGNORECASE)
+_HEADING_LINE = re.compile(r"^#.*", re.MULTILINE)
+_LONG_RUN = re.compile(r"[ \t]{8,}|#{8,}")
 _WORD = re.compile(r"[^\W_]+")  # letters and digits: "_x_" and "a_b" hold the words x, a, b
 _LINK_TARGET = re.compile(r"\]\([^)]*\)")
 _URL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
@@ -272,6 +276,7 @@ def harvest(github_url: str) -> HarvestResult:
                 repo_dir = repo_dir / ref.subdir
             if not repo_dir.is_dir():
                 raise HarvestError(f"folder not found in the repository: {ref.subdir}")
+            _defuse_headings(repo_dir)
             find_authors = functools.partial(github_authors, ref)
             return harvest_directory(
                 repo_dir, ref, sha, deadline=deadline, find_authors=find_authors
@@ -906,6 +911,22 @@ def _local_image(repo_dir: Path, doc_path: str, src: str) -> str | None:
         return None
     relative = path.relative_to(root).as_posix()
     return None if "\\" in relative else relative
+
+
+def _defuse_headings(repo_dir: Path) -> None:
+    """Rewrite the heading lines of the downloaded Markdown files that the extractors read.
+
+    ``HEADING`` in ``ingestion/extract.py`` (Ben's) backtracks on long runs of blanks, about
+    cubic (2,000 blanks: 15 s), and of ``#``, quadratic. Runs of 8 or more become one character,
+    and lines are cut at :data:`MAX_HEADING_CHARS`; an ordinary heading does not change.
+    """
+    for path in _markdown_files(repo_dir):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        fixed = _HEADING_LINE.sub(
+            lambda line: _LONG_RUN.sub(lambda run: run[0][0], line[0])[:MAX_HEADING_CHARS], text
+        )
+        if fixed != text:
+            path.write_text(fixed, encoding="utf-8")
 
 
 def _collect_diagrams(repo_dir: Path) -> list[Diagram]:

@@ -939,3 +939,18 @@ def test_quotes_may_leave_out_link_targets_and_markup(repo):
 
     assert result.manifest["goal"] == "Practice a Pull Request."
     assert result.manifest["challenges"] == ["Learning the Pull Request flow."]
+
+
+def test_long_runs_in_headings_do_not_stall_the_harvest(tmp_path, monkeypatch):
+    """Ben's HEADING regex backtracks on long runs of blanks (2,000 take 15 s) or '#': the
+    download is defused before any extractor reads it."""
+    repo = shutil.copytree(SAMPLE, tmp_path / "repo")
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text() + "\n# a" + " " * 1_500 + "b\n" + "#" * 3_000 + " x\n")
+    monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(repo))
+    start = time.monotonic()
+
+    result = harvest("https://github.com/acme/meeting-notes")
+
+    assert time.monotonic() - start < 2
+    assert result.manifest["id"] == "meeting-notes"
