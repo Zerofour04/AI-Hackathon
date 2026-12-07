@@ -289,9 +289,9 @@ def _parse(payload: str | None) -> tuple[dict | None, list[str]]:
         data = json.loads(payload)
     except json.JSONDecodeError:  # plain text, written before Semvec
         data = None
-    turns = data.get("baseline_turns") if isinstance(data, dict) else None
-    if data and data.get("format") == FORMAT and _is_text_list(turns):
-        return data, turns
+    is_envelope = isinstance(data, dict) and data.get("format") == FORMAT
+    if is_envelope and _is_text_list(data.get("baseline_turns")):
+        return data, data["baseline_turns"]
     # Plain text, or an envelope without its turns (the API stores any text): keep it as text.
     return None, [f"memory: {payload}"]
 

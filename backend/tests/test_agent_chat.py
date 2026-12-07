@@ -424,10 +424,17 @@ def test_remembered_turns_reach_the_prompt(tmp_path, monkeypatch):
         '{"format": "semvec-v1"}',
         '{"format": "semvec-v1", "baseline_turns": [1, 2]}',
         '{"format": "semvec-v1", "baseline_turns": "user: hi"}',
+        "123",
+        "true",
+        '"hi"',
+        "[1]",
     ],
 )
 def test_a_broken_memory_envelope_reads_as_plain_text(summary):
-    """A semvec-v1 summary without a list of turns (the API stores any text) cannot break a turn."""
+    """JSON that is no semvec-v1 envelope with a list of turns is plain text.
+
+    The API stores any summary text, so no summary may break a turn.
+    """
     assert memory_text(Memory(summary=summary)) == f"memory: {summary}"
     memory = Memory(summary=summary)
     items = collect(messages=ask("Hi"), catalog=CATALOG, memory=memory, llm=FakeLLM(["Hello."]))
