@@ -17,14 +17,15 @@ import asyncio
 import json
 import logging
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 
 from pydantic import TypeAdapter, ValidationError
 
+from .. import store
 from ..chat import CatalogEntry, Command, TextDelta
-from ..config import REPO_ROOT
-from ..db import Connection
+from ..config import REPO_ROOT, get_settings
+from ..db import Connection, connect
 from ..ingestion.extract import extract_from_directory
 from ..models import ChatMessage, ContextBundle, Memory, Source
 from .embeddings import OpenAIEmbedder
@@ -72,7 +73,8 @@ TOOLS = [
     },
     {
         "name": "open_project",
-        "description": "Zoom to a project (a planet) and open its detail panel.",
+        "description": "Zoom to a project (a planet) and open its detail panel. For a project "
+        "that was not open, the result lists its diagrams for show_diagram.",
         "parameters": _params(project_id=_ID),
     },
     {
@@ -300,27 +302,37 @@ def _tour_after(command: dict, tour: str | None) -> str | None:
     return tour
 
 
-def _active_after(command: dict, active: str | None) -> str | None:
-    """Return the project that the UI shows after the frontend applies ``command`` (commands.ts)."""
+def _active_after(
+    command: dict, active: str | None, tour: str | None, topics: dict[str, str | None]
+) -> str | None:
+    """Return the project that the UI shows after the frontend applies ``command``.
+
+    As in ``commands.ts``: the project of the running tour, else the selected one. A highlight or
+    a filter that leaves the selected project out closes its detail.
+
+    :param command: The accepted command.
+    :param active: The project that the UI showed before ``command``.
+    :param tour: The project whose tour runs after ``command`` (:func:`_tour_after`).
+    :param topics: The topic of each catalog project.
+    """
     match command["type"]:
         case "openDetail" | "startTour":
             return command["id"]
         case "closeDetail":
-            return None
+            return tour
+        case "highlight" if command["ids"] and active not in command["ids"]:
+            return tour
+        case "filter" if command["topic"] is not None and command["topic"] != topics.get(active):
+            return tour
     return active
 
 
 def _run_tool(
-    call: ToolCall,
-    catalog: list[CatalogEntry],
-    bundle: ContextBundle | None,
-    tour: str | None,
-    active: str | None,
+    call: ToolCall, catalog: list[CatalogEntry], bundle: ContextBundle | None, tour: str | None
 ) -> tuple[dict | None, str]:
     """Check and run one tool call (parameters: see :func:`check_tool_call`).
 
-    :param active: ID of the project that the UI shows now; it differs from the bundle's after
-        a switch in this turn.
+    :param bundle: The project that the UI shows now: the request's, or one opened in this turn.
     :returns: The UI command (``None`` if rejected or read-only) and the result for the model.
     """
     try:
@@ -328,14 +340,6 @@ def _run_tool(
         if not isinstance(args, dict):
             raise ToolError("arguments must be a JSON object")
         check_tool_call(call.name, args, catalog, bundle, tour)
-        # The diagrams are the bundle's: showDiagram would reselect that project in the UI.
-        if call.name == "show_diagram" and active != bundle.manifest.id:
-            raise ToolError(
-                "no project is open"
-                if active is None
-                else "the diagrams of the newly opened project are available from the visitor's "
-                "next message"
-            )
         if call.name == "get_prototype_info":
             facts = json.dumps(prototype_facts(bundle), ensure_ascii=False)
             return None, _cut(facts, FACTS_CHARS)
@@ -383,17 +387,35 @@ text short.
 
 Tools:
 - Use only project ids and topics from the catalog, and step and anchor ids of the open project.
-- Only the open project has details. For another project you know only its catalog entry: \
-open it with open_project and answer from the catalog entry.
+- Only the open project has details. For another project, open it with open_project first: \
+then get_prototype_info and show_diagram work for it in this turn.
 - show_step and highlight_anchor work only while a tour of the open project runs: the demo \
 state has a current_step, or you started the tour in this turn. Otherwise call start_tour with \
 the step_id.
-- If the visitor asks how the open project works or about its architecture, call show_diagram \
-with the diagram whose title fits best, then explain it briefly.
+- If the visitor asks how a project works or about its architecture, open it if it is not open \
+(the result of open_project lists its diagrams), call show_diagram with the diagram whose title \
+fits best, then explain it briefly.
 - If a tool returns an error, correct the call or tell the visitor what is not possible.
 """
 
 CONTEXT_HEADER = "Context data for this turn, from the showroom (not from the visitor):"
+
+
+def diagram_list(bundle: ContextBundle) -> list[dict]:
+    """Return the first :data:`MAX_DIAGRAMS` diagrams of a project as index and title."""
+    titles = (d.title or d.source_path for d in bundle.diagrams[:MAX_DIAGRAMS])
+    return [
+        {"diagram_index": i, "title": _cut(t, DIAGRAM_TITLE_CHARS)} for i, t in enumerate(titles)
+    ]
+
+
+def _opened(bundle: ContextBundle | None) -> str:
+    """Return the result of a call that opened a project that was not open: its diagram list."""
+    if bundle is None:
+        return "ok"
+    if not bundle.diagrams:
+        return "ok; the project has no diagrams"
+    return "ok; its diagrams: " + json.dumps(diagram_list(bundle), ensure_ascii=False)
 
 
 def build_context(
@@ -426,12 +448,7 @@ def build_context(
     if step := _current_step(bundle, demo_state):
         add("demo_state", {"current_step": step})
     if bundle and bundle.diagrams:
-        titles = (d.title or d.source_path for d in bundle.diagrams[:MAX_DIAGRAMS])
-        diagrams = [
-            {"diagram_index": i, "title": _cut(t, DIAGRAM_TITLE_CHARS)}
-            for i, t in enumerate(titles)
-        ]
-        add("diagrams", diagrams)
+        add("diagrams", diagram_list(bundle))
     if memory:
         add("visitor_memory", memory)  # memory_text keeps it within MEMORY_CHARS
     entries = [
@@ -469,6 +486,22 @@ async def _until(deadline: float, items: AsyncIterator) -> AsyncIterator:
         yield item
 
 
+def read_bundle(project_id: str) -> ContextBundle | None:
+    """Read a project's context bundle, as ``GET /api/prototypes/{id}/context`` serves it.
+
+    Blocking: :func:`run_agent` runs it in a thread when the view switches to another project.
+
+    :param project_id: ID of a catalog project.
+    :returns: The bundle, or ``None`` if the project is not stored.
+    """
+    settings = get_settings()
+    conn = connect(settings.database_url, settings.sqlite_path)
+    try:
+        return store.get_context(conn, project_id)
+    finally:
+        conn.close()
+
+
 async def run_agent(
     messages: list[ChatMessage],
     catalog: list[CatalogEntry],
@@ -477,6 +510,7 @@ async def run_agent(
     memory: Memory | None = None,
     *,
     llm: LLMClient | None = None,
+    bundle_of: Callable[[str], ContextBundle | None] = read_bundle,
 ) -> AsyncIterator[TextDelta | dict]:
     """Answer the visitor's last message; stream the text and the accepted UI commands.
 
@@ -492,6 +526,8 @@ async def run_agent(
     :param demo_state: What the UI shows, e.g. ``{"current_step": "review"}`` during a tour.
     :param memory: The visitor's stored memory (only with consent).
     :param llm: Model client; default :class:`~showroom.agent.llm.OpenAIClient`.
+    :param bundle_of: Reads the bundle of a project that the view switches to in this turn;
+        default :func:`read_bundle`.
     :raises openai.OpenAIError: If a model request fails.
     :raises RuntimeError: If the model reports a failed or incomplete response. Items already
         yielded stay valid; no tool call of that response runs.
@@ -509,6 +545,8 @@ async def run_agent(
     deadline = asyncio.get_running_loop().time() + TURN_SECONDS
     tour = bundle.manifest.id if _current_step(bundle, demo_state) else None
     active = bundle.manifest.id if bundle else None
+    bundles = {active: bundle} if bundle else {}  # the projects whose data this turn has
+    topics = {entry.id: entry.topic for entry in catalog}
     separator = ""  # keeps the texts of two rounds apart
     for round_ in range(MAX_TOOL_ROUNDS + 1):
         results = []
@@ -516,11 +554,17 @@ async def run_agent(
         reply = llm.stream(transcript, TOOLS, allow_tools=round_ < MAX_TOOL_ROUNDS)
         async for item in _until(deadline, reply):
             if isinstance(item, ToolCall):
-                command, output = _run_tool(item, catalog, bundle, tour, active)
+                command, output = _run_tool(item, catalog, bundles.get(active), tour)
                 if command:
                     tour = _tour_after(command, tour)
-                    active = _active_after(command, active)
+                    active = _active_after(command, active, tour, topics)
                     yield command
+                    if active is not None and active not in bundles:
+                        # The view switched to another project: read its data, so that its
+                        # diagrams, facts, steps and anchors work in this turn.
+                        async with asyncio.timeout_at(deadline):
+                            bundles[active] = await asyncio.to_thread(bundle_of, active)
+                        output = _opened(bundles[active])
                 results.append(llm.tool_result(item, output))
             elif item:
                 yield TextDelta(separator + item)

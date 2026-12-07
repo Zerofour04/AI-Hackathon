@@ -33,6 +33,11 @@ from showroom.models import ChatMessage, Diagram, Document, Memory
 BUNDLES = seeded_bundles()
 LIVE, CAPTURED = BUNDLES["invoice-ai"], BUNDLES["meeting-notes"]
 NO_DIAGRAMS = LIVE.model_copy(update={"diagrams": []})
+NOTES = CAPTURED.model_copy(update={"diagrams": LIVE.diagrams})  # Meeting Notes with a diagram
+# The result of open_project for Invoice AI when it was not open: its diagram list.
+OPENED_LIVE = "ok; its diagrams: " + json.dumps(
+    [{"diagram_index": 0, "title": LIVE.diagrams[0].title}]
+)
 CATALOG = [
     CatalogEntry(id="invoice-ai", name="Invoice AI", one_liner="Reads invoices.", topic="finance"),
     CatalogEntry(id="meeting-notes", name="Notes", one_liner="Summarizes meetings.", topic="ai"),
@@ -72,11 +77,14 @@ def ask(text: str) -> list[ChatMessage]:
 
 
 def collect(**kwargs) -> list:
-    """Run :func:`run_agent` to the end and return what it yielded."""
+    """Run :func:`run_agent` to the end and return what it yielded.
+
+    A project that the view switches to comes from :data:`BUNDLES`, never from a database.
+    """
 
     async def gather():
         """Consume the agent's stream."""
-        return [item async for item in run_agent(**kwargs)]
+        return [item async for item in run_agent(**{"bundle_of": BUNDLES.get, **kwargs})]
 
     return asyncio.run(gather())
 
@@ -87,7 +95,7 @@ def collect_until_error(**kwargs) -> tuple[list, Exception | None]:
 
     async def gather():
         """Consume the agent's stream."""
-        async for item in run_agent(**kwargs):
+        async for item in run_agent(**{"bundle_of": BUNDLES.get, **kwargs}):
             items.append(item)
 
     try:
@@ -112,7 +120,7 @@ def test_text_and_commands_stream_in_order():
     ]
     first, second = llm.calls
     assert first["transcript"][2:] == [{"role": "user", "content": "Invoices?"}]
-    assert second["transcript"][-1] == {"call_id": "call-open_project", "output": "ok"}
+    assert second["transcript"][-1] == {"call_id": "call-open_project", "output": OPENED_LIVE}
 
 
 def test_unknown_ids_are_dropped_and_reported_to_the_model():
@@ -245,31 +253,67 @@ def test_the_demo_state_tells_whether_a_tour_runs(step, runs):
     assert items == [*shown, {"type": "openDetail", "id": "invoice-ai"}]
 
 
+@pytest.mark.parametrize("bundle", [None, LIVE], ids=["nothing open", "another project open"])
 @pytest.mark.parametrize(
-    ("switch", "error"),
+    ("switch", "opened"),
     [
-        (tool_call("open_project", project_id="meeting-notes"), "newly opened project"),
-        (tool_call("start_tour", project_id="meeting-notes"), "newly opened project"),
-        (tool_call("close_detail"), "no project is open"),
+        (tool_call("open_project", project_id="meeting-notes"), "openDetail"),
+        (tool_call("start_tour", project_id="meeting-notes"), "startTour"),
     ],
 )
-def test_show_diagram_after_a_project_switch_in_the_turn_is_rejected(switch, error):
-    """The bundle is Invoice AI's: after a switch in the turn, its diagrams are not on screen.
+def test_one_turn_opens_a_project_and_shows_its_diagram(bundle, switch, opened):
+    """After a switch in the turn, show_diagram and get_prototype_info use the new project.
 
-    Before the fix, showDiagram named invoice-ai and the frontend reselected it.
+    Before the fix, show_diagram was rejected until the visitor's next message.
     """
-    diagram = tool_call("show_diagram", diagram_index=0)
-    llm = FakeLLM([diagram, switch, diagram], ["Done."])
-    question = ask("Open Meeting Notes and show me how it works")
+    reads = []
 
-    items = collect(messages=question, catalog=CATALOG, bundle=LIVE, llm=llm)
+    def bundle_of(project_id):
+        """Record the read; return Meeting Notes' bundle."""
+        reads.append(project_id)
+        return {"meeting-notes": NOTES}.get(project_id)
 
-    commands = [item for item in items if isinstance(item, dict)]
-    shown = {"type": "showDiagram", "id": "invoice-ai", "index": 0}  # the normal case still works
-    assert commands == [shown, to_wire(switch.name, json.loads(switch.arguments))]
-    outputs = [result["output"] for result in llm.calls[1]["transcript"][-3:]]
-    assert outputs[:2] == ["ok", "ok"]
-    assert outputs[2].startswith("error: ") and error in outputs[2]
+    llm = FakeLLM(
+        [switch],
+        [tool_call("show_diagram", diagram_index=0), tool_call("get_prototype_info")],
+        ["Here it is."],
+    )
+    question = ask("Show me the architecture of Notes")
+
+    items = collect(messages=question, catalog=CATALOG, bundle=bundle, llm=llm, bundle_of=bundle_of)
+
+    assert [item for item in items if isinstance(item, dict)] == [
+        {"type": opened, "id": "meeting-notes"},
+        {"type": "showDiagram", "id": "meeting-notes", "index": 0},
+    ]
+    assert reads == ["meeting-notes"]  # read once, when the view switched
+    switched = llm.calls[1]["transcript"][-1]["output"]
+    assert switched.startswith("ok; its diagrams: ") and '"diagram_index": 0' in switched
+    assert json.loads(llm.calls[2]["transcript"][-1]["output"])["id"] == "meeting-notes"
+
+
+@pytest.mark.parametrize(
+    ("before", "shown"),
+    [
+        ([], True),
+        ([tool_call("filter_topic", topic="finance")], True),
+        ([tool_call("highlight_projects", project_ids=["invoice-ai", "meeting-notes"])], True),
+        ([tool_call("close_detail")], False),
+        ([tool_call("filter_topic", topic="ai")], False),
+        ([tool_call("highlight_projects", project_ids=["meeting-notes"])], False),
+    ],
+)
+def test_show_diagram_follows_what_the_ui_shows(before, shown):
+    """As in commands.ts, close_detail closes the open project, and so do a filter or a highlight
+    that leave it out: then no showDiagram may reopen it."""
+    llm = FakeLLM([*before, tool_call("show_diagram", diagram_index=0)], ["Done."])
+    question = ask("How does it work?")
+
+    items = collect(messages=question, catalog=CATALOG, bundle=LIVE, llm=llm, bundle_of=BUNDLES.get)
+
+    assert ({"type": "showDiagram", "id": "invoice-ai", "index": 0} in items) is shown
+    if not shown:
+        assert llm.calls[1]["transcript"][-1]["output"] == "error: no project is open"
 
 
 def test_rejected_calls_log_no_arguments(caplog):
@@ -498,6 +542,26 @@ def test_chat_route_streams_the_agent(client):
     ]
 
 
+def test_chat_route_opens_a_project_and_shows_its_diagram(client, monkeypatch):
+    """With no project open, one turn opens Invoice AI and shows its diagram, read from the
+    database that the route uses; the route's guard passes both commands."""
+    monkeypatch.setattr(chat, "get_settings", lambda: client.app.state.settings)
+    llm = FakeLLM(
+        [tool_call("open_project", project_id="invoice-ai")],
+        [tool_call("show_diagram", diagram_index=0)],
+        [],
+    )
+    client.app.state.agent = functools.partial(run_agent, llm=llm)
+    body = {"messages": [{"role": "user", "content": "Show me the architecture of Invoice AI"}]}
+    response = client.post("/api/chat", json=body)
+    assert response.text.split("\n\n") == [
+        'event: action\ndata: {"type": "openDetail", "id": "invoice-ai"}',
+        'event: action\ndata: {"type": "showDiagram", "id": "invoice-ai", "index": 0}',
+        "event: done\ndata: {}",
+        "",
+    ]
+
+
 def sse(*events: dict) -> bytes:
     """Encode Responses API stream events as a server-sent event body."""
     return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
@@ -600,7 +664,7 @@ def test_openai_client_streams_and_replays_tool_calls():
     first, second = requests
     assert (first["model"], first["stream"], first["tool_choice"]) == ("test-model", True, "auto")
     assert first["tools"][0] == {"type": "function", "strict": True, **TOOLS[0]}
-    output = {"type": "function_call_output", "call_id": "call_1", "output": "ok"}
+    output = {"type": "function_call_output", "call_id": "call_1", "output": OPENED_LIVE}
     assert second["input"][3:] == [function_call, output]
 
 
