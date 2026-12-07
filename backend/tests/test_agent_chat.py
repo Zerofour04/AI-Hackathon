@@ -98,7 +98,7 @@ def test_text_and_commands_stream_in_order():
 def test_unknown_ids_are_dropped_and_reported_to_the_model():
     """A call with an unknown id yields no command; the model gets an error with the valid ids."""
     llm = FakeLLM(
-        [tool_call("highlight_projects", project_ids=["invoice-ai", "ghost"])],
+        [tool_call("recommend_prototypes", prototype_ids=["invoice-ai", "ghost"])],
         [tool_call("show_step", step_id="summary")],
         ["Sorry."],
     )
@@ -116,11 +116,11 @@ def test_unknown_ids_are_dropped_and_reported_to_the_model():
         ("filter_topic", {"topic": None}, {"type": "filter", "topic": None}),
         ("open_project", {"project_id": "invoice-ai"}, {"type": "openDetail", "id": "invoice-ai"}),
         (
-            "highlight_projects",
-            {"project_ids": ["invoice-ai"]},
+            "recommend_prototypes",
+            {"prototype_ids": ["invoice-ai"]},
             {"type": "highlight", "ids": ["invoice-ai"]},
         ),
-        ("highlight_projects", {"project_ids": []}, {"type": "highlight", "ids": []}),
+        ("recommend_prototypes", {"prototype_ids": []}, {"type": "highlight", "ids": []}),
         (
             "start_tour",
             {"project_id": "meeting-notes", "step_id": None},
@@ -158,7 +158,7 @@ def test_accepted_calls_map_to_frontend_commands(tool, args, command):
     [
         ("filter_topic", {"topic": "space"}, None, "unknown topic 'space'"),
         ("open_project", {"project_id": "ghost"}, None, "unknown project id 'ghost'"),
-        ("highlight_projects", {"project_ids": "invoice-ai"}, None, "must be a list"),
+        ("recommend_prototypes", {"prototype_ids": "invoice-ai"}, None, "must be a list"),
         ("start_tour", {"project_id": "invoice-ai", "step_id": "upload"}, CAPTURED, "open project"),
         ("start_tour", {"project_id": "invoice-ai", "step_id": "nope"}, LIVE, "unknown step id"),
         ("show_step", {"step_id": "costs"}, None, "no project is open"),
