@@ -63,13 +63,14 @@ class ExpectAction(BaseModel):
         return self
 
     def matches(self, command: dict) -> bool:
-        """showStep, or startTour of the open project, with this step; or highlightAnchor."""
+        """showStep, or startTour of the open project, with this step; or highlightAnchor of this
+        anchor."""
         if self.show_step:
             return command.get("stepId") == self.show_step and command["type"] in (
                 "showStep",
                 "startTour",
             )
-        return command == {"type": "highlightAnchor", "anchorId": self.highlight_anchor}
+        return command["type"] == "highlightAnchor" and command["anchorId"] == self.highlight_anchor
 
     def __str__(self) -> str:
         return (

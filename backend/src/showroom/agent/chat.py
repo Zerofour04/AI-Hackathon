@@ -136,7 +136,9 @@ def to_wire(tool: str, args: dict, open_project: str | None = None) -> dict:
     :param tool: Tool name.
     :param args: Checked arguments.
     :param open_project: ID of the open project. ``showDiagram`` names it, because the route
-        moves its active project on ``openDetail`` and ``startTour``.
+        moves its active project on ``openDetail`` and ``startTour``. ``showStep`` and
+        ``highlightAnchor`` name it, so that the frontend can drop them if the visitor has moved
+        on to another project's tour before they arrive.
     :raises ValueError: If the tool has no UI command.
     """
     match tool:
@@ -152,9 +154,9 @@ def to_wire(tool: str, args: dict, open_project: str | None = None) -> dict:
                 command["stepId"] = args["step_id"]
             return command
         case "show_step":
-            return {"type": "showStep", "stepId": args["step_id"]}
+            return {"type": "showStep", "id": open_project, "stepId": args["step_id"]}
         case "highlight_anchor":
-            return {"type": "highlightAnchor", "anchorId": args["anchor_id"]}
+            return {"type": "highlightAnchor", "id": open_project, "anchorId": args["anchor_id"]}
         case "show_diagram":
             return {"type": "showDiagram", "id": open_project, "index": args["diagram_index"]}
         case "close_diagram":

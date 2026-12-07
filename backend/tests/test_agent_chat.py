@@ -163,11 +163,15 @@ def test_unknown_ids_are_dropped_and_reported_to_the_model():
             {"project_id": "invoice-ai", "step_id": "costs"},
             {"type": "startTour", "id": "invoice-ai", "stepId": "costs"},
         ),
-        ("show_step", {"step_id": "costs"}, {"type": "showStep", "stepId": "costs"}),
+        (
+            "show_step",
+            {"step_id": "costs"},
+            {"type": "showStep", "id": "invoice-ai", "stepId": "costs"},
+        ),
         (
             "highlight_anchor",
             {"anchor_id": "cost-summary"},
-            {"type": "highlightAnchor", "anchorId": "cost-summary"},
+            {"type": "highlightAnchor", "id": "invoice-ai", "anchorId": "cost-summary"},
         ),
         (
             "show_diagram",
@@ -230,8 +234,8 @@ def test_tour_tools_need_a_running_tour_of_the_open_project():
     items = collect(messages=ask("Costs?"), catalog=CATALOG, bundle=LIVE, llm=llm)
     assert items == [
         {"type": "startTour", "id": "invoice-ai"},
-        {"type": "showStep", "stepId": "costs"},
-        {"type": "highlightAnchor", "anchorId": "cost-summary"},
+        {"type": "showStep", "id": "invoice-ai", "stepId": "costs"},
+        {"type": "highlightAnchor", "id": "invoice-ai", "anchorId": "cost-summary"},
         {"type": "endTour"},
     ]
     outputs = [item["output"] for item in llm.calls[-1]["transcript"] if "output" in item]
@@ -250,7 +254,7 @@ def test_the_demo_state_tells_whether_a_tour_runs(step, runs):
     llm = FakeLLM([show, tool_call("open_project", project_id="invoice-ai"), show], [])
     state = {"current_step": step}
     items = collect(messages=ask("Next"), catalog=CATALOG, bundle=LIVE, demo_state=state, llm=llm)
-    shown = [{"type": "showStep", "stepId": "costs"}] if runs else []
+    shown = [{"type": "showStep", "id": "invoice-ai", "stepId": "costs"}] if runs else []
     assert items == [*shown, {"type": "openDetail", "id": "invoice-ai"}]
 
 
@@ -601,6 +605,33 @@ def test_chat_route_opens_a_project_and_shows_its_diagram(client, monkeypatch):
     assert response.text.split("\n\n") == [
         'event: action\ndata: {"type": "openDetail", "id": "invoice-ai"}',
         'event: action\ndata: {"type": "showDiagram", "id": "invoice-ai", "index": 0}',
+        "event: done\ndata: {}",
+        "",
+    ]
+
+
+def test_chat_route_streams_step_and_anchor_actions_with_their_project(client):
+    """During Invoice AI's tour, step and anchor actions name Invoice AI, so the frontend can drop
+    them if the visitor has moved on to another project's tour before they arrive."""
+    llm = FakeLLM(
+        [
+            tool_call("show_step", step_id="costs"),
+            tool_call("highlight_anchor", anchor_id="cost-summary"),
+        ],
+        [],
+    )
+    client.app.state.agent = functools.partial(run_agent, llm=llm)
+    body = {
+        "prototype_id": "invoice-ai",
+        "messages": [{"role": "user", "content": "Where do I see the costs?"}],
+        "demo_state": {"current_step": "upload"},
+    }
+    response = client.post("/api/chat", json=body)
+    step = {"type": "showStep", "id": "invoice-ai", "stepId": "costs"}
+    anchor = {"type": "highlightAnchor", "id": "invoice-ai", "anchorId": "cost-summary"}
+    assert response.text.split("\n\n") == [
+        f"event: action\ndata: {json.dumps(step)}",
+        f"event: action\ndata: {json.dumps(anchor)}",
         "event: done\ndata: {}",
         "",
     ]

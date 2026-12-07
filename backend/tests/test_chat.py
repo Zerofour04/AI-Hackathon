@@ -121,6 +121,29 @@ def test_step_ids_follow_the_project_the_agent_opens(client):
     ]
 
 
+def test_step_and_anchor_ids_are_checked_against_the_named_project(client):
+    async def agent(messages, catalog, bundle, demo_state, memory):
+        yield {"type": "showStep", "id": "meeting-notes", "stepId": "summary"}
+        yield {
+            "type": "showStep",
+            "id": "meeting-notes",
+            "stepId": "costs",
+        }  # invoice-ai's: dropped
+        yield {
+            "type": "highlightAnchor",
+            "id": "meeting-notes",
+            "anchorId": "cost-summary",
+        }  # dropped
+        yield {"type": "highlightAnchor", "id": "invoice-ai", "anchorId": "cost-summary"}
+
+    use(client, agent)
+    got = events(ask(client))  # Invoice AI is open
+    assert actions(got) == [
+        {"type": "showStep", "id": "meeting-notes", "stepId": "summary"},
+        {"type": "highlightAnchor", "id": "invoice-ai", "anchorId": "cost-summary"},
+    ]
+
+
 def test_agent_gets_memory_messages_and_bundle(client):
     seen = {}
 

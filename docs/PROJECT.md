@@ -375,7 +375,7 @@ Response: Server-Sent Events. Actions are the frontend's command objects
 ```
 event: text    data: {"delta": "Not yet – "}
 event: action  data: {"type": "startTour", "id": "invoice-ai", "stepId": "costs"}
-event: action  data: {"type": "highlightAnchor", "anchorId": "cost-summary"}
+event: action  data: {"type": "highlightAnchor", "id": "invoice-ai", "anchorId": "cost-summary"}
 event: done    data: {}
 event: error   data: {"message": "..."}
 ```
@@ -388,13 +388,18 @@ event: error   data: {"message": "..."}
 | `closeDetail` | – | – |
 | `startTour` | `id`, `stepId?` | project id; step of that project |
 | `endTour` | – | – |
-| `showStep` | `stepId` | steps of the active project |
-| `highlightAnchor` | `anchorId` | anchors of the active project |
+| `showStep` | `id?`, `stepId` | steps of that project (default: active project) |
+| `highlightAnchor` | `id?`, `anchorId` | anchors of that project (default: active project) |
 | `showDiagram` | `id?`, `index` | diagrams of that project (default: active project) |
 | `closeDiagram` | – | – |
 
 The active project is `prototype_id`, and changes when the agent sends `openDetail` or
 `startTour`. Commands with unknown types, extra fields or unknown ids are dropped and logged.
+
+The agent names the project in `showStep` and `highlightAnchor` (`id`), because its reply can
+arrive after the visitor moved on to another project's tour: the frontend drops such a command
+unless the tour of that project runs. Without `id` (UI clicks, the fallback agent), the frontend
+applies them to the running tour.
 
 Split of work:
 

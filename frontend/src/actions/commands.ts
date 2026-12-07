@@ -18,10 +18,16 @@ export type Command =
   /** Open the tour view of a project, optionally at a step. */
   | { type: 'startTour'; id: string; stepId?: string }
   | { type: 'endTour' }
-  /** Agent tool show_step: go to a step of the running tour. */
-  | { type: 'showStep'; stepId: string }
-  /** Agent tool highlight_anchor: highlight an element of the running live demo. */
-  | { type: 'highlightAnchor'; anchorId: string }
+  /**
+   * Agent tool show_step: go to a step of the running tour. The agent names the tour's project
+   * in `id`, because its reply can arrive after the visitor moved on to another project's tour.
+   */
+  | { type: 'showStep'; id?: string; stepId: string }
+  /**
+   * Agent tool highlight_anchor: highlight an element of the running live demo. `id` as in
+   * showStep.
+   */
+  | { type: 'highlightAnchor'; id?: string; anchorId: string }
   /**
    * Agent tool show_diagram (proposed): open a Mermaid diagram of a project full screen.
    * `index` is the position in the project's diagram list (context bundle order).
@@ -96,11 +102,17 @@ export function guardCommand(
     }
     case 'showStep':
       if (!tourProject) return reject('no tour running')
+      if (cmd.id !== undefined && cmd.id !== tourProject.manifest.id) {
+        return reject(`the tour of "${cmd.id}" is not running`)
+      }
       return tourProject.manifest.steps.some((s) => s.id === cmd.stepId)
         ? cmd
         : reject(`unknown step "${cmd.stepId}"`)
     case 'highlightAnchor':
       if (!tourProject) return reject('no tour running')
+      if (cmd.id !== undefined && cmd.id !== tourProject.manifest.id) {
+        return reject(`the tour of "${cmd.id}" is not running`)
+      }
       return tourProject.manifest.anchors.some((a) => a.id === cmd.anchorId)
         ? cmd
         : reject(`unknown anchor "${cmd.anchorId}"`)
