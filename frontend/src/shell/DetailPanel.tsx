@@ -3,6 +3,7 @@ import type { Command } from '../actions/commands'
 import { assetUrl } from '../api/client'
 import type { Project } from '../data/types'
 import { MermaidDiagram } from '../diagrams/MermaidDiagram'
+import { PlanetAvatar } from '../space/PlanetAvatar'
 
 interface Props {
   project: Project
@@ -13,7 +14,7 @@ interface Props {
 /** Facts about one project, readable in under five minutes. */
 export function DetailPanel({ project, color, run }: Props) {
   const { manifest: m, meta, diagrams } = project
-  // Only backend projects have assets; the dummy projects have no preview.
+  // Only backend projects have assets; without a preview GIF the panel shows the project's planet.
   const preview = project.origin === 'api' && m.preview ? assetUrl(m.id, m.preview) : null
   return (
     <aside
@@ -49,8 +50,10 @@ export function DetailPanel({ project, color, run }: Props) {
             <h2 className="text-2xl font-semibold tracking-tight text-white">{m.name}</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-slate-300">{m.one_liner}</p>
           </div>
-          {preview && (
+          {preview ? (
             <img src={preview} alt={`${m.name} preview`} loading="lazy" className="h-28 w-28 shrink-0 rounded-2xl" />
+          ) : (
+            <PlanetAvatar id={m.id} color={color} className="h-28 w-28 shrink-0" />
           )}
         </div>
 
