@@ -16,7 +16,9 @@ from showroom.agent.harvest import (
     CODE_FIELDS,
     NOT_DOCUMENTED,
     TOOL,
+    Author,
     draft_schema,
+    github_authors,
     harvest,
     harvest_directory,
 )
@@ -122,6 +124,7 @@ def draft(**changes) -> dict:
         "challenges": [],
         "learnings": [],
         "links": [{"label": "Docs", "url": "https://example.org/docs"}],
+        "contacts": [],
     } | changes
 
 
@@ -247,25 +250,7 @@ def test_missing_api_key_becomes_a_harvest_error(repo, monkeypatch):
 
 def test_default_client_sends_a_strict_call_with_the_harvest_model(repo, monkeypatch):
     """Over the real SDK: one request with OPENAI_HARVEST_MODEL and the derived strict schema."""
-    function_call = {
-        "type": "function_call",
-        "id": "fc_1",
-        "call_id": "call_1",
-        "name": TOOL,
-        "arguments": json.dumps(draft()),
-        "status": "completed",
-    }
-    body = sse({"type": "response.completed", "response": {"id": "r1", "output": [function_call]}})
-    requests = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        """Record the request body and answer with the scripted stream."""
-        requests.append(json.loads(request.content))
-        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
-
-    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    sdk = functools.partial(AsyncOpenAI, api_key="test-key", http_client=http)
-    monkeypatch.setattr(harvest_module, "AsyncOpenAI", sdk)
+    requests = mock_openai(monkeypatch, draft())
     monkeypatch.setenv("OPENAI_HARVEST_MODEL", "test-model")
 
     result = harvest_directory(repo, REF)
@@ -277,12 +262,29 @@ def test_default_client_sends_a_strict_call_with_the_harvest_model(repo, monkeyp
     assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
 
 
+def test_harvest_adds_the_github_authors_on_the_model_path(repo, monkeypatch):
+    """harvest() gives the model path its author lookup; the authors reach the draft."""
+    monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(repo))
+    bob = Author("bob", "Bob", "https://github.com/bob")
+    monkeypatch.setattr(harvest_module, "github_authors", lambda ref: [bob])
+    mock_openai(monkeypatch, draft())
+
+    result = harvest("https://github.com/acme/Receipt_Sorter")
+
+    contact = {"name": "Bob", "role": "GitHub contributor (@bob)", "email": None}
+    assert result.manifest["contacts"] == [contact]
+    assert result.manifest["links"][-1] == {
+        "label": "Bob (GitHub)",
+        "url": "https://github.com/bob",
+    }
+
+
 def test_tool_schema_is_strict_and_derived_from_the_manifest():
     """The tool schema follows the Manifest and keeps only what strict tool calls accept."""
     schema = draft_schema()
 
     assert set(schema["properties"]) == set(Manifest.model_fields) - set(CODE_FIELDS)
-    assert set(schema["$defs"]) == {"Link", "Region", "Step", "Team"}  # only the used ones
+    assert set(schema["$defs"]) == {"Contact", "Link", "Region", "Step", "Team"}  # only used ones
     for node in _nodes(schema):
         assert not {"default", "pattern", "maxLength", "minItems", "const", "title"} & set(node)
         if "properties" in node:
@@ -315,6 +317,149 @@ def test_fetch_errors_become_readable_harvest_errors(monkeypatch, error, message
     monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(error=error))
     with pytest.raises(HarvestError, match=message):
         harvest("https://github.com/acme/x")
+
+
+def github_api(contributors, users=None, accounts=None, status=200, left="59"):
+    """A fake GitHub REST API: an httpx client on a mock transport, and the requests it got."""
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer like GitHub: contributors, profiles and social accounts by login."""
+        requests.append(request)
+        if status != 200:
+            return httpx.Response(status, json={"message": "API rate limit exceeded"})
+        parts = request.url.path.strip("/").split("/")
+        if parts[-1] == "contributors":
+            body = contributors
+        elif parts[-1] == "social_accounts":
+            body = (accounts or {}).get(parts[1], [])
+        else:
+            body = (users or {}).get(parts[1], {"login": parts[1]})
+        return httpx.Response(200, json=body, headers={"x-ratelimit-remaining": left})
+
+    transport = httpx.MockTransport(handler)
+    return httpx.Client(transport=transport, base_url="https://api.github.com"), requests
+
+
+def contributor(login: str, contributions: int, type_: str = "User") -> dict:
+    """A contributors entry; the email must never be used."""
+    return {"login": login, "type": type_, "contributions": contributions, "email": "x@example.org"}
+
+
+def test_github_authors_takes_the_top_five_in_eleven_requests():
+    """Normal case: the top 5 by contributions, display names, anonymous, at most 11 requests."""
+    people = [contributor(f"dev{number}", 100 - number) for number in range(7)]
+    profile = {"name": " Dev\nZero ", "html_url": "https://github.com/dev0", "email": "x@y.org"}
+    http, requests = github_api(people[::-1], users={"dev0": profile})
+
+    authors = github_authors(REF, http=http)
+
+    assert [author.login for author in authors] == ["dev0", "dev1", "dev2", "dev3", "dev4"]
+    assert authors[0] == Author("dev0", "Dev Zero", "https://github.com/dev0")
+    assert authors[1] == Author("dev1", "dev1", "https://github.com/dev1")  # no display name
+    assert len(requests) == 11
+    assert requests[0].url.path == "/repos/acme/Receipt_Sorter/contributors"
+    assert requests[0].url.params["per_page"] == "10"
+    assert not any("authorization" in request.headers for request in requests)
+
+
+def test_bots_are_dropped():
+    """Contributors of type Bot and logins that end with [bot] are not authors."""
+    people = [contributor("dependabot[bot]", 90), contributor("ci-helper", 80, "Bot")]
+    http, _ = github_api([*people, contributor("alice", 10)])
+    assert [author.login for author in github_authors(REF, http=http)] == ["alice"]
+
+
+def test_only_linkedin_accounts_on_linkedin_com_are_kept():
+    """Provider linkedin with a linkedin.com host is kept; other accounts are dropped."""
+    accounts = {
+        "alice": [
+            {"provider": "twitter", "url": "https://twitter.com/alice"},
+            {"provider": "linkedin", "url": "https://www.linkedin.com/in/alice"},
+        ],
+        "bob": [
+            {"provider": "linkedin", "url": "https://linkedin.com.example.org/in/bob"},
+            {"provider": "generic", "url": "https://www.linkedin.com/in/bob"},
+        ],
+    }
+    http, _ = github_api([contributor("alice", 2), contributor("bob", 1)], accounts=accounts)
+    authors = github_authors(REF, http=http)
+    assert [author.linkedin for author in authors] == ["https://www.linkedin.com/in/alice", None]
+
+
+def test_rate_limit_gives_a_harvest_without_authors(repo):
+    """A 403 rate limit stops the lookup; the harvest still succeeds, without authors."""
+    http, requests = github_api([], status=403)
+    authors = functools.partial(github_authors, REF, http=http)
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())), find_authors=authors)
+
+    assert len(requests) == 1
+    assert result.manifest["contacts"] == []
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_few_requests_left_skips_the_author_profiles():
+    """Requests are kept for later downloads: the authors keep their login and profile URL."""
+    http, requests = github_api([contributor("alice", 2), contributor("bob", 1)], left="12")
+    authors = github_authors(REF, http=http)
+    assert authors == [
+        Author("alice", "alice", "https://github.com/alice"),
+        Author("bob", "bob", "https://github.com/bob"),
+    ]
+    assert len(requests) == 1
+
+
+def test_authors_come_after_the_teams_own_contacts_and_links(repo):
+    """The docs' contacts and links win; authors are added without repeats, emails or long names."""
+    alice = Author(
+        "alice", "Alice Example", "https://github.com/alice", "https://linkedin.com/in/al"
+    )
+    carol = Author("carol", "C" * 150, "https://github.com/carol")
+    team_contact = {"name": "Alice Example", "role": "Design", "email": "alice@example.org"}
+    team_link = {"label": "Alice on LinkedIn", "url": "https://linkedin.com/in/al/"}
+    llm = FakeLLM(save(draft(contacts=[team_contact], links=[team_link])))
+
+    result = harvest_directory(repo, REF, llm=llm, find_authors=lambda: [alice, carol])
+
+    manifest = result.manifest
+    assert manifest["contacts"] == [
+        {"name": "Alice Example", "role": "Design", "email": None},
+        {"name": "C" * 100, "role": "GitHub contributor (@carol)", "email": None},
+    ]
+    assert manifest["links"] == [
+        {"label": "GitHub", "url": "https://github.com/acme/Receipt_Sorter"},
+        team_link,
+        {"label": "C" * 91 + " (GitHub)", "url": "https://github.com/carol"},
+    ]
+    assert validate_draft(manifest, [asset.path for asset in result.assets]) == []
+
+
+def mock_openai(monkeypatch, arguments: dict) -> list:
+    """Point the default OpenAI client at a mock that calls the tool with ``arguments``.
+
+    :returns: The request bodies that the mock receives.
+    """
+    function_call = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": TOOL,
+        "arguments": json.dumps(arguments),
+        "status": "completed",
+    }
+    body = sse({"type": "response.completed", "response": {"id": "r1", "output": [function_call]}})
+    requests = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        """Record the request body and answer with the scripted stream."""
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    sdk = functools.partial(AsyncOpenAI, api_key="test-key", http_client=http)
+    monkeypatch.setattr(harvest_module, "AsyncOpenAI", sdk)
+    return requests
 
 
 def sse(*events: dict) -> bytes:

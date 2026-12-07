@@ -10,9 +10,10 @@ docs/PROJECT.md §8).
    diagrams and up to 5 images that the docs show.
 4. One strict tool call on the shared OpenAI client (:mod:`showroom.agent.llm`) fills a
    captured-mode draft. The tool schema is derived from :class:`~showroom.manifest.schema.Manifest`.
-5. Code sets the fields that the model must not guess (id, demo, docs, contacts) and checks the
-   draft with :func:`~showroom.submissions.validate_draft`. Open problems go back to the model
-   once; the team fixes the rest in the editor.
+5. Code sets the fields that the model must not guess (id, demo, docs), removes emails, adds the
+   top GitHub contributors (:func:`github_authors`) after the contacts and links of the docs,
+   and checks the draft with :func:`~showroom.submissions.validate_draft`. Open problems go
+   back to the model once; the team fixes the rest in the editor.
 """
 
 import asyncio
@@ -25,12 +26,13 @@ import tempfile
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from openai import AsyncOpenAI, OpenAIError
+from pydantic import BaseModel, TypeAdapter
 
 from ..config import get_settings
 from ..harvest import HarvestError, HarvestResult
@@ -43,7 +45,7 @@ from ..ingestion.extract import (
 )
 from ..ingestion.github import GitHubClient, GitHubError, RepoRef, parse_github_url
 from ..manifest.loader import ManifestError, find_manifest
-from ..manifest.schema import Manifest
+from ..manifest.schema import Contact, Link, Manifest
 from ..models import AssetFile, Diagram, Document
 from ..submissions import validate_draft
 from .llm import LLMClient, OpenAIClient, ToolCall
@@ -81,9 +83,17 @@ SKIPPED_DOCS = {
 """Stems of Markdown files that are not plain-language docs about the prototype."""
 TRUNCATED = "\n\n[truncated]"
 TOOL = "save_draft"
-CODE_FIELDS = ("schema_version", "id", "status", "demo", "anchors", "docs", "contacts", "preview")
+CODE_FIELDS = ("schema_version", "id", "status", "demo", "anchors", "docs", "preview")
 """Manifest fields that code sets; the model's schema leaves them out."""
 NOT_DOCUMENTED = "Not documented yet: the docs do not name the prototype's limits."
+GITHUB_API = "https://api.github.com"
+MAX_AUTHORS = 5
+AUTHOR_TIMEOUT_S = 5.0
+AUTHORS_BUDGET_S = 20.0
+"""The author lookup makes at most 1 + 2 * MAX_AUTHORS = 11 requests within this time."""
+RATE_LIMIT_RESERVE = 10
+"""Anonymous GitHub requests (60 per hour per IP) to keep for the downloads of later harvests:
+the author lookup skips the profile requests if fewer would be left."""
 
 INSTRUCTIONS = f"""You fill the showroom entry of a hackathon prototype from its repository docs.
 Call {TOOL} once with the complete draft. Rules:
@@ -94,7 +104,8 @@ Call {TOOL} once with the complete draft. Rules:
 - name: the prototype's name. one_liner: one sentence. problem: the problem that it solves.
   audience: who it is for.
 - team.name: the team or the authors that the docs name, else the repository owner.
-  team.contact: null. Never copy email addresses.
+  team.contact: null. contacts: the team members that the docs name, with their role.
+  Never copy email addresses: every email is null.
 - topic: one short category, for example Finance, Health, Education or Productivity.
 - steps: 3 to 5 steps that walk a visitor through the prototype in the order of use. Each step
   shows one image: use only paths from the image list, exactly as written, and reuse an image if
@@ -118,6 +129,8 @@ _MARKDOWN_IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)")
 _HTML_IMAGE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _HTML_ATTRIBUTE = re.compile(r"""(?<![\w-])(src|alt)\s*=\s*["']([^"']*)["']""", re.IGNORECASE)
 _URL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
+_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+_HTTP_URL = re.compile(r"https?://\S+")
 
 Finish = Callable[[dict], tuple[dict, list[str]]]
 """Completes a model draft and returns it with the problems that block publishing."""
@@ -135,6 +148,49 @@ class Image:
     path: str
     alt: str
     doc: str
+
+
+@dataclass(frozen=True)
+class Author:
+    """A top contributor of the repository, with the contact routes that they published.
+
+    :param login: GitHub login.
+    :param name: Display name, or the login.
+    :param profile: GitHub profile URL.
+    :param linkedin: LinkedIn URL from the social accounts of the profile, if any.
+    """
+
+    login: str
+    name: str
+    profile: str
+    linkedin: str | None = None
+
+
+class _Contributor(BaseModel):
+    """An entry of ``GET /repos/{owner}/{repo}/contributors``; other fields are ignored."""
+
+    login: str
+    type: str = "User"
+    contributions: int = 0
+
+
+class _Profile(BaseModel):
+    """The fields of ``GET /users/{login}`` that the harvester uses."""
+
+    name: str | None = None
+    html_url: str | None = None
+
+
+class _SocialAccount(BaseModel):
+    """An entry of ``GET /users/{login}/social_accounts``."""
+
+    provider: str
+    url: str
+
+
+_CONTRIBUTORS = TypeAdapter(list[_Contributor])
+_PROFILE = TypeAdapter(_Profile)
+_SOCIAL_ACCOUNTS = TypeAdapter(list[_SocialAccount])
 
 
 def harvest(github_url: str) -> HarvestResult:
@@ -159,7 +215,10 @@ def harvest(github_url: str) -> HarvestResult:
                 repo_dir = repo_dir / ref.subdir
             if not repo_dir.is_dir():
                 raise HarvestError(f"folder not found in the repository: {ref.subdir}")
-            return harvest_directory(repo_dir, ref, sha, deadline=deadline)
+            find_authors = functools.partial(github_authors, ref)
+            return harvest_directory(
+                repo_dir, ref, sha, deadline=deadline, find_authors=find_authors
+            )
     except GitHubError as exc:
         hint = " (only public repositories can be harvested)" if "not found" in str(exc) else ""
         raise HarvestError(f"{exc}{hint}") from exc
@@ -181,6 +240,7 @@ def harvest_directory(
     *,
     llm: LLMClient | None = None,
     deadline: float | None = None,
+    find_authors: Callable[[], list[Author]] | None = None,
 ) -> HarvestResult:
     """Build the draft dataset from a downloaded prototype folder.
 
@@ -190,6 +250,8 @@ def harvest_directory(
     :param llm: Model client; default: the shared OpenAI client with ``OPENAI_HARVEST_MODEL``.
     :param deadline: ``time.monotonic()`` value by which the harvest should end; default: now
         plus :data:`BUDGET_S`.
+    :param find_authors: Returns the GitHub authors for the draft; called only when the
+        model fills the draft. Default: no authors.
     :raises HarvestError: If the folder has no docs, or the model is unavailable or gives no draft.
     """
     try:
@@ -213,8 +275,11 @@ def harvest_directory(
         )
     images = _collect_images(repo_dir, documents)
     image_paths = [image.path for image in images]
+    authors = find_authors() if find_authors else []
     prompt = _prompt(ref, documents, images, _manifest_note(repo_dir, manifest_problems))
-    finish = functools.partial(_finish, ref=ref, documents=documents, images=image_paths)
+    finish = functools.partial(
+        _finish, ref=ref, documents=documents, images=image_paths, authors=authors
+    )
     manifest = asyncio.run(_ask(llm, prompt, finish, deadline or time.monotonic() + BUDGET_S))
     return HarvestResult(
         manifest=manifest,
@@ -367,25 +432,33 @@ def _json_object(text: str) -> dict | None:
 
 
 def _finish(
-    draft: dict, *, ref: RepoRef, documents: list[Document], images: list[str]
+    draft: dict,
+    *,
+    ref: RepoRef,
+    documents: list[Document],
+    images: list[str],
+    authors: list[Author],
 ) -> tuple[dict, list[str]]:
     """Complete the model's draft and return it with its problems (see :data:`Finish`)."""
-    manifest = _complete_draft(draft, ref, documents, images)
+    manifest = _complete_draft(draft, ref, documents, images, authors)
     return manifest, validate_draft(manifest, images)
 
 
 def _complete_draft(
-    draft: dict, ref: RepoRef, documents: list[Document], images: list[str]
+    draft: dict,
+    ref: RepoRef,
+    documents: list[Document],
+    images: list[str],
+    authors: list[Author],
 ) -> dict:
     """Set the fields that code owns, and repair what code can repair without guessing.
 
     :param draft: The model's arguments: Manifest fields without :data:`CODE_FIELDS`.
     :param images: Paths of the harvested images; every step shows one of them.
+    :param authors: GitHub authors; they come after the contacts and links of the docs.
     """
     manifest = {key: value for key, value in draft.items() if key not in CODE_FIELDS}
     team = draft.get("team") or {}
-    repo_link = {"label": "GitHub", "url": ref.canonical_url}
-    links = [link for link in draft.get("links") or [] if link.get("url") != repo_link["url"]]
     return manifest | {
         "schema_version": 1,
         "id": _slug(ref.subdir.rsplit("/", 1)[-1] if ref.subdir else ref.repo) or "prototype",
@@ -393,12 +466,59 @@ def _complete_draft(
         "team": {"name": team.get("name") or ref.owner, "contact": None},  # no scraped emails
         "demo": {"mode": "captured"},
         "anchors": [],
-        "contacts": [],
+        "contacts": _contacts(draft.get("contacts") or [], authors),
         "steps": _steps(draft.get("steps") or [], images),
         "limits": [text for text in draft.get("limits") or [] if text.strip()] or [NOT_DOCUMENTED],
-        "links": [repo_link, *links],
+        "links": _links(draft.get("links") or [], ref, authors),
         "docs": _docs(documents),
     }
+
+
+def _contacts(found: list[dict], authors: list[Author]) -> list[dict]:
+    """The contacts that the docs name, then the GitHub authors; no emails, no repeated names."""
+    contacts = [{**contact, "email": None} for contact in found]
+    contacts += [
+        {
+            "name": author.name[: _max_length(Contact, "name")],
+            "role": f"GitHub contributor (@{author.login})",
+            "email": None,
+        }
+        for author in authors
+    ]
+    limit = _max_length(Manifest, "contacts")
+    return _unique(contacts, lambda contact: contact["name"].strip().casefold(), limit)
+
+
+def _links(found: list[dict], ref: RepoRef, authors: list[Author]) -> list[dict]:
+    """The repository, the links of the docs, then one link per GitHub author; no repeated URLs.
+
+    An author's link is the LinkedIn account if the profile names one, else the profile itself.
+    """
+    links = [{"label": "GitHub", "url": ref.canonical_url}, *found]
+    for author in authors:
+        site, url = ("LinkedIn", author.linkedin) if author.linkedin else ("GitHub", author.profile)
+        suffix = f" ({site})"
+        name = author.name[: _max_length(Link, "label") - len(suffix)]
+        links.append({"label": name + suffix, "url": url})
+    limit = _max_length(Manifest, "links")
+    return _unique(links, lambda link: link["url"].rstrip("/").casefold(), limit)
+
+
+def _unique(items: list[dict], key: Callable[[dict], str], limit: int) -> list[dict]:
+    """The first ``limit`` items with distinct keys; an earlier item wins over a later one."""
+    seen: set[str] = set()
+    result = []
+    for item in items:
+        if key(item) not in seen:
+            seen.add(key(item))
+            result.append(item)
+    return result[:limit]
+
+
+def _max_length(model: type[BaseModel], field: str) -> int:
+    """The ``max_length`` of a schema field, so that cuts follow the Manifest schema."""
+    rules = model.model_fields[field].metadata
+    return next(rule.max_length for rule in rules if hasattr(rule, "max_length"))
 
 
 def _steps(steps: list[dict], images: list[str]) -> list[dict]:
@@ -562,3 +682,85 @@ def _prompt(
     for document in documents:
         lines += ["", f"===== {document.path} =====", document.content]
     return "\n".join(lines)
+
+
+def github_authors(ref: RepoRef, http: httpx.Client | None = None) -> list[Author]:
+    """The top contributors of the repository, with the contact routes that they published.
+
+    Only public GitHub data, fetched anonymously like the download: the contributors list, the
+    display name and profile URL, and a LinkedIn account that the profile links. No emails, no
+    other sites. At most 11 requests, 5 s each and 20 s in total. Any error (rate limit, 404,
+    timeout, bad JSON) ends the lookup with what it has, so it never fails the harvest.
+
+    :param ref: The repository.
+    :param http: Client for the GitHub API; default: a new anonymous client.
+    """
+    client = http or httpx.Client(
+        base_url=GITHUB_API,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "ai-showroom"},
+        follow_redirects=True,  # a renamed repository answers with a redirect
+    )
+    deadline = time.monotonic() + AUTHORS_BUDGET_S
+    authors: list[Author] = []
+    try:
+        path = f"/repos/{ref.owner}/{ref.repo}/contributors"
+        response = _github_get(client, path, deadline, per_page=10)
+        people = [
+            person
+            for person in _CONTRIBUTORS.validate_json(response.content)
+            if person.type != "Bot"
+            and not person.login.endswith("[bot]")
+            and _LOGIN.fullmatch(person.login)
+        ]
+        people.sort(key=lambda person: person.contributions, reverse=True)
+        authors = [
+            Author(person.login, person.login, f"https://github.com/{person.login}")
+            for person in people[:MAX_AUTHORS]
+        ]
+        left = response.headers.get("x-ratelimit-remaining")
+        if left is not None and int(left) < 2 * len(authors) + RATE_LIMIT_RESERVE:
+            log.info("Harvest: %s GitHub requests left, so no author profiles", left)
+            return authors
+        for index, author in enumerate(authors):
+            response = _github_get(client, f"/users/{author.login}", deadline)
+            profile = _PROFILE.validate_json(response.content)
+            author = authors[index] = replace(
+                author,
+                name=" ".join((profile.name or "").split()) or author.login,
+                profile=_http_url(profile.html_url) or author.profile,
+            )
+            response = _github_get(client, f"/users/{author.login}/social_accounts", deadline)
+            accounts = _SOCIAL_ACCOUNTS.validate_json(response.content)
+            authors[index] = replace(author, linkedin=_linkedin(accounts))
+    except (httpx.HTTPError, ValueError, TimeoutError) as exc:
+        log.info("Harvest: the author lookup stopped (%s); %d authors kept", exc, len(authors))
+    finally:
+        if http is None:
+            client.close()
+    return authors
+
+
+def _github_get(client: httpx.Client, path: str, deadline: float, **params: int) -> httpx.Response:
+    """One GitHub API request within the author budget; raises on HTTP errors and timeouts."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("the author lookup used up its time")
+    response = client.get(path, params=params, timeout=min(AUTHOR_TIMEOUT_S, left))
+    response.raise_for_status()
+    return response
+
+
+def _linkedin(accounts: list[_SocialAccount]) -> str | None:
+    """The first LinkedIn account: provider "linkedin" and an http(s) URL on linkedin.com."""
+    for account in accounts:
+        url = _http_url(account.url)
+        host = (urlsplit(url).hostname or "") if url else ""
+        linkedin_host = host == "linkedin.com" or host.endswith(".linkedin.com")
+        if account.provider == "linkedin" and linkedin_host:
+            return url
+    return None
+
+
+def _http_url(url: str | None) -> str | None:
+    """``url`` if it is an http(s) URL that the Manifest accepts, else None."""
+    return url if url and _HTTP_URL.fullmatch(url) else None
