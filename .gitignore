@@ -24,3 +24,6 @@ __pycache__/
 *.sqlite
 *.sqlite3
 *.db
+
+# Backend runtime data (SQLite, extracted assets)
+backend/data/

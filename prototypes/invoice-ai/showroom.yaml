@@ -1,0 +1,46 @@
+# Sample prototype (live mode). The URL is a placeholder until a real deployment exists.
+schema_version: 1
+id: invoice-ai
+name: Invoice AI
+status: prototype
+one_liner: Extracts line items from PDF invoices and flags unusual amounts.
+problem: Accounts payable teams spend hours typing invoice data into their systems by hand.
+audience: [finance teams, controllers]
+team:
+  name: Team Ledger
+  contact: ledger-team@example.org
+
+demo:
+  mode: live
+  url: https://invoice-ai.example.org/?demo=1
+
+anchors:
+  - id: upload-button
+    description: Button to upload a PDF invoice
+  - id: line-items-table
+    description: Table of extracted line items with confidence scores
+  - id: cost-summary
+    description: Total costs and anomaly flags
+
+steps:
+  - id: upload
+    title: Upload an invoice
+    explanation: The visitor uploads one of the sample PDFs. No real customer data is used.
+    anchor: upload-button
+  - id: review
+    title: Review extracted items
+    explanation: Every line item is extracted with a confidence score; low scores are marked for review.
+    anchor: line-items-table
+  - id: costs
+    title: See costs and anomalies
+    explanation: Amounts that differ strongly from past invoices of the same supplier are flagged.
+    anchor: cost-summary
+
+limits:
+  - Only German and English invoices are supported.
+  - No ERP integration (SAP, DATEV) yet; export is CSV only.
+  - Handwritten or photographed invoices are not supported.
+
+docs:
+  readme: README.md
+  faq: FAQ.md

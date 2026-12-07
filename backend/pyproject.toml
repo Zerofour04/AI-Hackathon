@@ -1,0 +1,40 @@
+[project]
+name = "showroom"
+version = "0.1.0"
+description = "Backend of the AI Showroom: prototype ingestion, storage and API"
+readme = "README.md"
+authors = [
+    { name = "Ben // Zerofour // 04", email = "ho.ben2004@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.4",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[project.scripts]
+showroom = "showroom.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.8.4,<0.9.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -7,12 +7,35 @@ AI Showroom Agent, a hackathon project. The full spec is in `docs/PROJECT.md`: r
 - The user often writes in German. **Code, comments, commit messages and all documentation are in English.**
 - Replies in chat may be in German.
 
+## Team and ownership
+
+| Area | Owner | Folder | Responsibility |
+|---|---|---|---|
+| Frontend | Sunny | `frontend/`, `bridge/` | Showroom shell, demo pane (live/captured), chat panel, action guard |
+| Backend / data | Ben | `backend/showroom/` (except `agent/`) | Store and serve all prototype data; ingestion from GitHub; memory and events storage; REST API |
+| Agent / OpenAI | Alex | `backend/showroom/agent/` | Prompts, tool calling, OpenAI integration, evals |
+
+Work inside your own area. Changes to the **interfaces between areas** (API shapes, the context bundle, action format) must be agreed with the other owners and documented in `docs/PROJECT.md`.
+
+### Backend responsibility: data first
+
+The backend's job is to **collect, store and serve enough data** about each prototype that the agent (Alex) can work with it without touching GitHub or files itself.
+
+- **Register a prototype by its GitHub URL.** The backend stores the repo link and extracts from the repo:
+  - `showroom.yaml` (validated against the Pydantic schema)
+  - `README.md`, `FAQ.md` and other plain-language docs
+  - **Mermaid diagrams** found in the docs (e.g. architecture or flow diagrams in ```` ```mermaid ```` blocks), stored as text so the agent can explain the architecture
+  - captured material (screenshots/slides) referenced by the manifest
+- Store everything in SQLite with the source commit SHA and extraction time, so data can be re-extracted when the repo changes.
+- Expose a **context bundle** per prototype, e.g. `GET /prototypes/{id}/context`, that contains everything the agent needs: manifest, docs, diagrams, limits, steps, anchors. This bundle is the handover to the agent: Alex builds the OpenAI calls on top of it, the backend does not call OpenAI for answering questions.
+- Also store visitor memory and events (see `docs/PROJECT.md` §6–7) and expose them to the agent and frontend.
+
 ## Stack
 
 - **Frontend:** React + TypeScript (Vite), in `frontend/`.
 - **Backend:** FastAPI, Python 3.12, managed with `uv`, in `backend/`.
 - **Bridge:** `bridge/showroom-bridge.js`, a small script that prototypes embed; uses Driver.js (MIT).
-- **Storage:** SQLite (visitor memory, events).
+- **Storage:** SQLite (extracted prototype data, visitor memory, events).
 - **LLM:** behind an `LLMClient` interface; default is OpenAI tool calling.
 
 ## Core rules
@@ -35,4 +58,11 @@ Frontend (`cd frontend`):
 
 Frontend dependencies: React 19, Tailwind CSS v4 (Vite plugin), `zod` (validate manifests/actions from the backend), `react-markdown` (render agent messages).
 
-Backend: _filled in once scaffolded._
+Backend (`cd backend`):
+
+- `uv sync`: install dependencies
+- `uv run showroom serve --reload`: API on `http://localhost:8000`, docs at `/docs`; seeds `prototypes/*` on startup
+- `uv run showroom validate <folder>`: check a prototype's `showroom.yaml`
+- `uv run pytest` / `uv run ruff check .` / `uv run ruff format .`
+
+Backend layout (`backend/src/showroom/`): `manifest/` (schema, loader), `ingestion/` (GitHub tarball download, extraction of docs, Mermaid and assets), `store.py` (SQLite access), `models.py` (API models incl. `ContextBundle`), `api/` (routes), `agent/` (Alex). All routes live under `/api`; captured images are served at `/api/assets/{prototype_id}/{path}`.

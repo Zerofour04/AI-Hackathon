@@ -1,0 +1,43 @@
+# Sample prototype (captured mode): the demo is shown from screenshots.
+schema_version: 1
+id: meeting-notes
+name: Meeting Notes Assistant
+status: prototype
+one_liner: Turns meeting recordings into a summary with decisions and action items.
+problem: Decisions and to-dos from meetings get lost because nobody writes proper notes.
+audience: [team leads, project managers]
+team:
+  name: Team Minutes
+  contact: minutes-team@example.org
+
+demo:
+  mode: captured
+
+steps:
+  - id: upload
+    title: Upload a recording
+    explanation: An audio or video file of a meeting is uploaded.
+    image: captures/01-upload.svg
+    regions:
+      - { x: 0.35, y: 0.40, w: 0.30, h: 0.20, label: Drop zone }
+  - id: summary
+    title: Read the summary
+    explanation: The assistant writes a short summary of the meeting.
+    image: captures/02-summary.svg
+    regions:
+      - { x: 0.05, y: 0.20, w: 0.55, h: 0.60, label: Summary }
+  - id: actions
+    title: Review action items
+    explanation: Action items with owner and due date are extracted and can be exported.
+    image: captures/03-actions.svg
+    regions:
+      - { x: 0.62, y: 0.20, w: 0.33, h: 0.60, label: Action items }
+
+limits:
+  - German and English meetings only.
+  - Recordings up to 60 minutes.
+  - No direct integration with Microsoft Teams or Zoom; recordings must be uploaded manually.
+
+docs:
+  readme: README.md
+  faq: FAQ.md

@@ -7,12 +7,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     proxy: {
-      // FastAPI backend (see backend/)
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, ''),
-      },
+      // FastAPI backend (see backend/); its routes already live under /api
+      '/api': 'http://localhost:8000',
     },
   },
 })

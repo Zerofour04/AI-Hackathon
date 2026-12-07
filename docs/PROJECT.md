@@ -205,16 +205,73 @@ The tool-calling agent sits behind a small `LLMClient` interface so the provider
 `POST /events` with `{ visitor_id?, prototype_id, type, step_id?, payload?, ts }`.
 Types: `tour_started`, `step_viewed`, `question_asked`, `limit_stated`, `tour_completed`, `drop_off`, `handover_requested`.
 
-## 8. API sketch
+## 8. API contract
+
+All routes live under `/api`. Interactive docs with examples: `/docs` on the running backend.
+Changes to this section must be agreed by all three owners (see `CLAUDE.md`).
+
+### Frontend (Sunny)
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/prototypes` | List registered prototypes (from manifests) |
-| GET | `/prototypes/{id}` | Manifest of one prototype |
-| POST | `/chat` | `{ prototype_id, visitor_id?, messages, demo_state }` → SSE stream of text + actions |
-| POST | `/visitors` | Create visitor after consent |
-| DELETE | `/visitors/{id}` | Delete all visitor data |
-| POST | `/events` | Log an event |
+| GET | `/api/prototypes` | List prototypes for the switcher (`id`, `name`, `one_liner`, `mode`, `team`) |
+| GET | `/api/prototypes/{id}` | Validated manifest: steps, anchors, demo mode, live URL. Also the allow-list for actions |
+| GET | `/api/assets/{id}/{image}` | Captured screenshots (`image` as in `steps[].image`) |
+| POST | `/api/visitors` | `{ "consent": true }` → `{ id, created_at }`; store `id` client-side |
+| DELETE | `/api/visitors/{id}` | "Delete my data": removes visitor, memory and events |
+| POST | `/api/events` | `{ prototype_id, type, visitor_id?, step_id?, payload? }` |
+| POST | `/api/chat` | Chat turn, streamed (see below). **Not built yet** |
+
+### Agent (Alex)
+
+The agent lives inside the backend (`backend/src/showroom/agent/`) and uses Python functions directly;
+the HTTP endpoints are for inspecting the same data.
+
+| Python | HTTP | Description |
+|---|---|---|
+| `store.get_context(conn, id)` → `ContextBundle` | `GET /api/prototypes/{id}/context` | Manifest, documents, Mermaid diagrams, source |
+| `store.get_memory(conn, visitor_id)` | `GET /api/visitors/{id}/memory` | Visitor memory summary |
+| `store.set_memory(conn, visitor_id, summary)` | `PUT /api/visitors/{id}/memory` | Replace the summary |
+| `store.list_prototypes(conn)` | `GET /api/prototypes` | For the concierge (stretch) |
+
+### Admin (not public; requires `X-Admin-Token`)
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/prototypes` | Register from `{ "github_url": ... }` |
+| POST | `/api/prototypes/{id}/sync` | Re-extract if the repo has new commits |
+| DELETE | `/api/prototypes/{id}` | Remove a prototype |
+| GET | `/api/health` | Health check (no token) |
+
+### Chat: `POST /api/chat`
+
+Request:
+
+```json
+{
+  "prototype_id": "invoice-ai",
+  "visitor_id": "…or null",
+  "messages": [{ "role": "user", "content": "Does this work with SAP?" }],
+  "demo_state": { "current_step": "review" }
+}
+```
+
+Response: Server-Sent Events.
+
+```
+event: text    data: {"delta": "Not yet – "}
+event: action  data: {"type": "show_step", "step_id": "costs"}
+event: action  data: {"type": "highlight_anchor", "anchor_id": "cost-summary"}
+event: done    data: {}
+event: error   data: {"message": "..."}
+```
+
+Split of work:
+
+- **Ben**: route, SSE streaming, loading bundle + memory, rejecting actions with unknown IDs.
+- **Alex**: `run_agent(bundle, messages, demo_state, memory)`, an async generator that yields
+  `TextDelta(delta)` and `Action(type, step_id | anchor_id)`; plus updating the memory summary.
+- **Sunny**: reads the stream, renders text, executes actions only if their IDs are in the manifest.
 
 ## 9. Repository layout
 

@@ -1,0 +1,49 @@
+# showroom.yaml template. Copy this file to the root of your prototype repo and fill it in.
+# Check it with:  cd backend && uv run showroom validate <path-to-your-repo>
+# Spec: docs/PROJECT.md §4
+schema_version: 1
+id: my-prototype                 # lowercase letters, digits and dashes
+name: My Prototype
+status: prototype                # prototype | pilot
+one_liner: What it does, in one sentence.
+problem: The problem it solves, in plain language.
+audience: [who it is for]
+team:
+  name: Team name
+  contact: team@example.org
+
+demo:
+  mode: live                     # live | captured
+  url: https://my-prototype.example.org/?demo=1   # live mode only
+  # reset_url: https://my-prototype.example.org/api/demo/reset
+
+# Live mode: elements in your app marked with data-tour="<id>"
+anchors:
+  - id: main-button
+    description: What this element is
+
+# 3 to 5 core demo steps
+steps:
+  - id: step-one
+    title: First step
+    explanation: What the visitor sees and why it matters.
+    anchor: main-button          # live mode
+    # image: captures/01.png     # captured mode, instead of anchor
+    # regions:                   # captured mode, optional highlight areas (0..1)
+    #   - { x: 0.1, y: 0.2, w: 0.3, h: 0.1, label: Main button }
+  - id: step-two
+    title: Second step
+    explanation: ...
+    anchor: main-button
+  - id: step-three
+    title: Third step
+    explanation: ...
+    anchor: main-button
+
+# What the prototype can NOT do. The agent states these openly.
+limits:
+  - Example: no SAP integration yet.
+
+docs:
+  readme: README.md
+  faq: FAQ.md
