@@ -15,7 +15,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",
-    "semvec[compliance]>=0.8.9",
+    "semvec[compliance]==0.8.9",
     "uvicorn[standard]>=0.55.0",
 ]
 

@@ -1085,7 +1085,7 @@ wheels = [
 
 [[package]]
 name = "semvec"
-version = "0.8.12"
+version = "0.8.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -1093,13 +1093,13 @@ dependencies = [
     { name = "tiktoken" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e2/19/dc8f4892801a027c81a4c7f7f279a4c008bf38c06c259a0fedb4ebc0eb17/semvec-0.8.12-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:98f4c47a04fcbc7bbc911d22975344272e532ba5ff4427937fda8adcb67f7f69", size = 1863058, upload-time = "2026-12-07T09:00:06.911Z" },
-    { url = "https://files.pythonhosted.org/packages/6f/14/909ff07d2fda0ea64d752bb01a7e35729362bc41a78077f6838805dbd8dc/semvec-0.8.12-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:4e6040876f1b7cca5eb27cda1f0d6833253a034c426d3c9936592661591eb988", size = 1716347, upload-time = "2026-12-07T09:00:09.348Z" },
-    { url = "https://files.pythonhosted.org/packages/7e/9a/c4a3d3900f99be96e5fa60d7eba268b917ffb7fc0c41632af47723c41689/semvec-0.8.12-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1d8a2e4003aea478ac33b2a21936bb91cd02ee80719149fda0f634cf63e2a822", size = 1789139, upload-time = "2026-12-07T09:00:11.431Z" },
-    { url = "https://files.pythonhosted.org/packages/e5/56/cc36737c32ce6d406498e870330438448b8de69eeea471ee21e2666d5020/semvec-0.8.12-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f70ac7ec9968d100694f1274ec11a6881a95dd043fdf3d61a84d7ccf154055e3", size = 1896862, upload-time = "2026-12-07T09:00:12.995Z" },
-    { url = "https://files.pythonhosted.org/packages/43/bf/0ea3afe9277e1c3a3b263fa1b9e52e8795530f8169bcea0e944802e512b4/semvec-0.8.12-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:b9fd36445b1e321f580bf1cdccf9e4187d15b7438b89f38a256ea5cff7419139", size = 1787761, upload-time = "2026-12-07T09:00:14.608Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/c2/3e552cd619e7a1cc899260292f40872bc7415bfbcf3fa8246ca10f804b99/semvec-0.8.12-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:3224110529ebe1ec5026d1b20c09543c893f71dff9f0036e70d26685fadd3362", size = 1895997, upload-time = "2026-12-07T09:00:16.386Z" },
-    { url = "https://files.pythonhosted.org/packages/b1/99/7835c5aa85e7c045b6959ddb24e4366779dccde4263407ca1e27b698f900/semvec-0.8.12-cp310-abi3-win_amd64.whl", hash = "sha256:e5a82f4061179ab503af8d3569eae2c20bb0eb49dfc8fb3d278b13e58a8d5a7e", size = 1776541, upload-time = "2026-12-07T09:00:18.405Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/b0/49897a128226359e79d3db256dc64f4b79cc37147fe00c981d0146fdf198/semvec-0.8.9-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:8134130a6b35b779a2e881fb601a94f3c9b4d90d347ae029de6f5096f14c050c", size = 1850117, upload-time = "2026-09-20T20:49:54.239Z" },
+    { url = "https://files.pythonhosted.org/packages/3d/f8/26f2d87b7706bf2a3f86b7524e9840117ccc8394d442d496da7e7ad1ec5c/semvec-0.8.9-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:ebcc4c11b9b56bd7d62073f4fa1688c959f876ddef7432de0a6f2f9ff40cd34c", size = 1701605, upload-time = "2026-09-20T20:49:56.564Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/69/08e9917c0974ebffaa2ea042b6d86f4703c70480e8863dde3bea8d856fb3/semvec-0.8.9-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:1a9bcbd268578a749b00e0bd3d7019d88181c2ad4fda72965dc16bc1916ce20d", size = 1775249, upload-time = "2026-09-20T20:49:58.856Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/b6/04fed0c245e460c28286cc76e9097712af076d5a1f91913d98b331c7d600/semvec-0.8.9-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:30de04752daf7a85ccc44b78225fc4b88e52aa7e3014c5b9ec83aef3bf8a066d", size = 1882826, upload-time = "2026-09-20T20:50:00.657Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/cd/911f6fc7a0bc330683f8ca99ed30cae669e8a9267f4b0c5425b2ca100736/semvec-0.8.9-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:45597054b4767728850de1f057c9fd48d8f56b7872e6d4666018f4f878ab3ade", size = 1773094, upload-time = "2026-09-20T20:50:02.766Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/15/4a34388a7ea3a0afc64422bfd75f4ebf7845e43d7468bd72386312f66c6f/semvec-0.8.9-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:8a3b04e194318f8e2a9487c3c0f39ab6b40fe5c117a5bada7433de3fed8c2d8c", size = 1881304, upload-time = "2026-09-20T20:50:04.55Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/58/8aaaa6b375ce2e78a6c7a927a3b9bf93377ddffecabbd90b661549324997/semvec-0.8.9-cp310-abi3-win_amd64.whl", hash = "sha256:3ee769659a12d6a887cc7a2e6ba20ca65d4e9e687012a79c2a01c73a987826cf", size = 1755848, upload-time = "2026-09-20T20:50:06.383Z" },
 ]
 
 [package.optional-dependencies]
@@ -1138,7 +1138,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "semvec", extras = ["compliance"], specifier = ">=0.8.9" },
+    { name = "semvec", extras = ["compliance"], specifier = "==0.8.9" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
 
