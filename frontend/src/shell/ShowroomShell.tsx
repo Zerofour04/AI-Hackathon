@@ -12,6 +12,9 @@ import { DiagramViewer } from '../diagrams/DiagramViewer'
 import { SpaceView } from '../space/SpaceView'
 import { SubmitDialog } from '../submit/SubmitDialog'
 import { DetailPanel } from './DetailPanel'
+import { EventInfoCard } from './EventInfoCard'
+import { WelcomeDialog } from './WelcomeDialog'
+import { welcomeAlreadySeen } from './welcomeStorage'
 import { Header } from './Header'
 
 export function ShowroomShell() {
@@ -20,6 +23,7 @@ export function ShowroomShell() {
   const [chatCollapsed, setChatCollapsed] = useState(false)
   const [submitOpen, setSubmitOpen] = useState(false)
   const [submitted, setSubmitted] = useState<string[]>([])
+  const [welcomeOpen, setWelcomeOpen] = useState(() => !welcomeAlreadySeen())
 
   const byId = (id: string | null) => projects.find((p) => p.manifest.id === id)
   const selected = byId(state.selectedId)
@@ -45,8 +49,9 @@ export function ShowroomShell() {
             <>
               <SpaceView projects={projects} topics={topics} state={state} run={run} />
               {selected && <DetailPanel project={selected} color={topicColor(selected.meta.topic)} run={run} />}
+              <EventInfoCard projects={projects} topicCount={topics.length} onShowWelcome={() => setWelcomeOpen(true)} />
               {loading && (
-                <div className="absolute bottom-4 left-4 rounded-full bg-white/5 px-3 py-1 text-xs text-slate-400">
+                <div className="absolute top-4 left-4 rounded-full bg-white/5 px-3 py-1 text-xs text-slate-400">
                   Loading prototypes…
                 </div>
               )}
@@ -72,6 +77,10 @@ export function ShowroomShell() {
           onToggle={() => setChatCollapsed((c) => !c)}
         />
       </main>
+
+      {welcomeOpen && (
+        <WelcomeDialog projectCount={projects.length} topicCount={topics.length} onClose={() => setWelcomeOpen(false)} />
+      )}
 
       {submitOpen && (
         <SubmitDialog

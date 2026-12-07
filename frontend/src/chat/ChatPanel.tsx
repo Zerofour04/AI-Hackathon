@@ -21,7 +21,8 @@ interface Props {
 const GREETING: Message = {
   id: 0,
   role: 'assistant',
-  text: "Hi! I'm your showroom guide. Ask me about a topic, a project or its limits, or click a planet to get started.",
+  text:
+    "Hi, I'm Houston, your guide to the prototypes of this hackathon. Ask me about a topic, a technology or a project, or click a planet to get started.",
 }
 
 function suggestionsFor(state: ShowroomState, projects: Project[]): string[] {
@@ -85,14 +86,17 @@ export function ChatPanel({ projects, state, run, collapsed, onToggle }: Props) 
   }
 
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col border-l border-white/10 bg-space-900" aria-label="Showroom guide chat">
+    <aside className="flex w-[380px] shrink-0 flex-col border-l border-white/10 bg-space-900" aria-label="Chat with Houston">
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
         <div className="flex items-center gap-2.5">
           <span className="relative flex h-2.5 w-2.5">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
             <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
           </span>
-          <h2 className="font-semibold">Showroom guide</h2>
+          <div>
+            <h2 className="leading-tight font-semibold">Houston</h2>
+            <p className="text-xs leading-tight text-slate-500">Your guide to the prototypes</p>
+          </div>
         </div>
         <button onClick={onToggle} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Collapse chat">
           <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>

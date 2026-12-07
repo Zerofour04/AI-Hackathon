@@ -23,7 +23,9 @@ export function Header({ topics, state, run, setSearch, backendOnline, onAddProt
           <circle cx="16" cy="16" r="7" fill="#a78bfa" />
           <ellipse cx="16" cy="16" rx="14" ry="4.5" fill="none" stroke="#38bdf8" strokeWidth="1.8" transform="rotate(-20 16 16)" />
         </svg>
-        <span className="text-lg font-semibold tracking-tight">AI Showroom</span>
+        <span className="text-lg font-semibold tracking-tight">
+          Houston<span className="text-violet-300">.ai</span>
+        </span>
       </button>
 
       <label className="relative w-72 shrink-0">

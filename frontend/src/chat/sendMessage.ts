@@ -145,7 +145,7 @@ function fakeReply(q: string, { projects, state }: ChatContext): ChatReply {
 
   return {
     text:
-      "I'm the showroom guide (demo mode, no AI yet). Try a topic like *AI* or *sustainability*, " +
+      "This is Houston (demo mode, no AI yet). Try a topic like *AI* or *sustainability*, " +
       'a technology like *agents*, *RAG* or *computer vision*, ' +
       'a project name, "show me the … demo", or ask about limits while a project is open.',
     commands: [],

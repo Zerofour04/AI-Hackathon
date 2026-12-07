@@ -45,7 +45,7 @@ export function TourView({ project, tour, color, run }: Props) {
           <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
             <path d="m12.5 4-6 6 6 6 1.1-1.1-4.9-4.9 4.9-4.9z" />
           </svg>
-          Showroom
+          Overview
         </button>
         <div className="h-5 w-px bg-white/10" />
         <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} />
