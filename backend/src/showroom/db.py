@@ -47,6 +47,24 @@ CREATE TABLE IF NOT EXISTS assets (
     PRIMARY KEY (prototype_id, path)
 );
 
+-- Demo material added after publishing (videos, slides, screenshots, links).
+-- No foreign key to prototypes: re-publishing or syncing a prototype replaces its row,
+-- but must keep its demos. delete_prototype removes them explicitly.
+CREATE TABLE IF NOT EXISTS demos (
+    id           {serial},
+    prototype_id TEXT NOT NULL,
+    kind         TEXT NOT NULL CHECK (kind IN ('live', 'video', 'slides', 'screenshot', 'link')),
+    title        TEXT NOT NULL,
+    description  TEXT,
+    url          TEXT,
+    media_type   TEXT,
+    content      {blob},
+    step_id      TEXT,
+    position     INTEGER NOT NULL,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS demos_prototype ON demos(prototype_id, position);
+
 CREATE TABLE IF NOT EXISTS visitors (
     id         TEXT PRIMARY KEY,
     consent    INTEGER NOT NULL,

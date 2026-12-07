@@ -9,7 +9,9 @@ from .manifest.schema import Manifest
 from .models import (
     AssetFile,
     ContextBundle,
+    CreateDemo,
     CreateEvent,
+    Demo,
     Diagram,
     Document,
     Memory,
@@ -69,7 +71,9 @@ def save_prototype(
 
 
 def delete_prototype(conn: Connection, prototype_id: str) -> bool:
-    return conn.execute("DELETE FROM prototypes WHERE id = ?", (prototype_id,)).rowcount > 0
+    with conn.transaction():
+        conn.execute("DELETE FROM demos WHERE prototype_id = ?", (prototype_id,))
+        return conn.execute("DELETE FROM prototypes WHERE id = ?", (prototype_id,)).rowcount > 0
 
 
 def get_asset(conn: Connection, prototype_id: str, path: str) -> tuple[str, bytes] | None:
@@ -114,6 +118,7 @@ def get_context(conn: Connection, prototype_id: str) -> ContextBundle | None:
         manifest=Manifest.model_validate_json(row["manifest_json"]),
         documents=[Document(**dict(d)) for d in documents],
         diagrams=[Diagram(**dict(d)) for d in diagrams],
+        demos=list_demos(conn, prototype_id),
         source=_source(row),
     )
 
@@ -197,4 +202,95 @@ def add_event(conn: Connection, event: CreateEvent) -> None:
             json.dumps(event.payload),
             _now().isoformat(),
         ),
+    )
+
+
+# --- Demos --------------------------------------------------------------------
+
+DEMO_COLUMNS = (
+    "id, prototype_id, kind, title, description, url, media_type, step_id, position, created_at,"
+    " content IS NOT NULL AS has_file"
+)
+
+
+def list_demos(conn: Connection, prototype_id: str) -> list[Demo]:
+    rows = conn.execute(
+        f"SELECT {DEMO_COLUMNS} FROM demos WHERE prototype_id = ? ORDER BY position, id",
+        (prototype_id,),
+    ).fetchall()
+    return [_demo(row) for row in rows]
+
+
+def count_demos(conn: Connection, prototype_id: str) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) AS n FROM demos WHERE prototype_id = ?", (prototype_id,)
+    ).fetchone()["n"]
+
+
+def add_demo(
+    conn: Connection,
+    prototype_id: str,
+    demo: CreateDemo | dict,
+    *,
+    file: AssetFile | None = None,
+) -> Demo:
+    data = demo.model_dump() if isinstance(demo, CreateDemo) else demo
+    with conn.transaction(lock=f"demos:{prototype_id}"):
+        position = conn.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 AS p FROM demos WHERE prototype_id = ?",
+            (prototype_id,),
+        ).fetchone()["p"]
+        conn.execute(
+            "INSERT INTO demos (prototype_id, kind, title, description, url, media_type,"
+            " content, step_id, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                prototype_id,
+                data["kind"],
+                data["title"],
+                data.get("description"),
+                data.get("url"),
+                file.media_type if file else None,
+                file.content if file else None,
+                data.get("step_id"),
+                position,
+                _now().isoformat(),
+            ),
+        )
+        row = conn.execute(
+            f"SELECT {DEMO_COLUMNS} FROM demos WHERE prototype_id = ? AND position = ?",
+            (prototype_id, position),
+        ).fetchone()
+    return _demo(row)
+
+
+def delete_demo(conn: Connection, prototype_id: str, demo_id: int) -> bool:
+    return (
+        conn.execute(
+            "DELETE FROM demos WHERE id = ? AND prototype_id = ?", (demo_id, prototype_id)
+        ).rowcount
+        > 0
+    )
+
+
+def get_demo_file(conn: Connection, demo_id: int) -> tuple[str, bytes] | None:
+    row = conn.execute(
+        "SELECT media_type, content FROM demos WHERE id = ? AND content IS NOT NULL", (demo_id,)
+    ).fetchone()
+    return (row["media_type"], bytes(row["content"])) if row else None
+
+
+def _demo(row: dict) -> Demo:
+    created_at = row["created_at"]
+    return Demo(
+        id=row["id"],
+        prototype_id=row["prototype_id"],
+        kind=row["kind"],
+        title=row["title"],
+        description=row["description"],
+        url=row["url"],
+        file_url=f"/api/demos/{row['id']}/file" if row["has_file"] else None,
+        media_type=row["media_type"],
+        step_id=row["step_id"],
+        position=row["position"],
+        created_at=datetime.fromisoformat(created_at),
     )

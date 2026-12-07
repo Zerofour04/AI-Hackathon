@@ -48,6 +48,33 @@ class Source(BaseModel):
     extracted_at: datetime
 
 
+DemoKind = Literal["live", "video", "slides", "screenshot", "link"]
+
+
+class Demo(BaseModel):
+    """Demo material of a prototype. Either an external `url` or an uploaded file at `file_url`."""
+
+    id: int
+    prototype_id: str
+    kind: DemoKind
+    title: str
+    description: str | None
+    url: str | None = Field(description="External link, e.g. YouTube, Loom, Google Slides.")
+    file_url: str | None = Field(description="Uploaded file, served by the backend.")
+    media_type: str | None
+    step_id: str | None = Field(description="Tour step this material belongs to.")
+    position: int
+    created_at: datetime
+
+
+class CreateDemo(BaseModel):
+    kind: DemoKind
+    title: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    url: str = Field(pattern=r"^https://\S+$", max_length=2000)
+    step_id: str | None = None
+
+
 class ContextBundle(BaseModel):
     """Everything the agent needs to demo one prototype.
 
@@ -57,6 +84,7 @@ class ContextBundle(BaseModel):
     manifest: Manifest
     documents: list[Document]
     diagrams: list[Diagram]
+    demos: list[Demo] = []
     source: Source
 
 

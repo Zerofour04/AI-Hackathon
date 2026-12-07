@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import prototypes, submissions, visitors
+from .api import demos, prototypes, submissions, visitors
 from .config import Settings, get_settings
 from .db import connect
 from .ingestion.service import seed_local_prototypes
@@ -46,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(prototypes.router, prefix="/api")
     app.include_router(prototypes.assets_router, prefix="/api")
+    app.include_router(demos.router, prefix="/api")
     app.include_router(submissions.router, prefix="/api")
     app.include_router(visitors.router, prefix="/api")
 

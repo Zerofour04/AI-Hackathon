@@ -255,6 +255,23 @@ class HarvestResult(BaseModel):
 Plug it in with the env var `HARVESTER=showroom.agent.harvest:harvest` (module:function).
 Until then `basic_harvest` is used, which only works for repos that already contain a `showroom.yaml`.
 
+### Demo material
+
+Every prototype can have any number of demo items besides its tour steps: videos, slides,
+screenshots, the live app or other links. Kinds: `live`, `video`, `slides`, `screenshot`, `link`.
+Optionally an item belongs to a tour step (`step_id`). Demos stay when a prototype is re-published.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/prototypes/{id}/demos` | All demo items in display order (public) |
+| POST | `/api/prototypes/{id}/demos` | Add a link: `{ kind, title, url (https), description?, step_id? }` |
+| POST | `/api/prototypes/{id}/demos/upload` | Upload a file (multipart: `file`, `kind`, `title`, `description?`, `step_id?`). Screenshots png/jpg/webp/gif, videos mp4/webm, slides pdf/pptx; max. 4 MB, larger videos as a link |
+| DELETE | `/api/prototypes/{id}/demos/{demo_id}` | Remove an item |
+| GET | `/api/demos/{demo_id}/file` | Uploaded file (`file_url` of an item) |
+
+Adding and deleting requires `X-Admin-Token`, or the `X-Edit-Token` of the submission that
+published the prototype. The context bundle for the agent includes `demos`.
+
 ### Agent (Alex)
 
 The agent lives inside the backend (`backend/src/showroom/agent/`) and uses Python functions directly;
