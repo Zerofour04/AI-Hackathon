@@ -3,10 +3,11 @@
  * blocks repositories that are already in the showroom or were submitted in
  * this session.
  *
- * Visual only for now: submitting is simulated. Later it calls
- * POST /api/submissions (docs/PROJECT.md §8) in `submitRepository`.
+ * Submitting calls POST /api/submissions (docs/PROJECT.md §8): the AI harvester
+ * drafts the showroom entry, and the team reviews it before it is published.
  */
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { z } from 'zod'
 import type { Command } from '../actions/commands'
 import type { Project } from '../data/types'
 import { checkDuplicate, parseGithubUrl, type KnownRepo, type RepoRef } from './githubUrl'
@@ -20,12 +21,37 @@ interface Props {
   onClose: () => void
 }
 
-type Phase = { step: 'edit' } | { step: 'sending' } | { step: 'done'; ref: RepoRef }
+type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | { step: 'done'; ref: RepoRef }
 
-/** Placeholder for the backend call. */
+/** An error message from the backend that can be shown as it is. */
+class SubmitError extends Error {}
+
+/** The fields of the created submission that the dialog needs. */
+const SubmissionSchema = z.object({ status: z.string(), error: z.string().nullable() })
+
+/**
+ * Creates the submission; the backend harvests the repository before it answers.
+ * A failed harvest also answers 201, with status "failed" and the reason in `error`.
+ */
 async function submitRepository(ref: RepoRef): Promise<void> {
-  console.info('Simulated submission', ref.canonicalUrl)
-  await new Promise((resolve) => setTimeout(resolve, 1200))
+  const res = await fetch('/api/submissions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ github_url: ref.canonicalUrl }),
+  })
+  const body: unknown = await res.json().catch(() => null)
+  if (!res.ok) throw new SubmitError(detailOf(body) ?? `The server answered with HTTP ${res.status}.`)
+  const submission = SubmissionSchema.parse(body)
+  if (submission.status === 'failed') throw new SubmitError(submission.error ?? 'The scan failed.')
+}
+
+/** FastAPI puts the message in `detail`: a text, or a list of validation errors. */
+function detailOf(body: unknown): string | null {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string') return detail
+  const first: unknown = Array.isArray(detail) ? detail[0] : null
+  const message = (first as { msg?: unknown } | null)?.msg
+  return typeof message === 'string' ? message : null
 }
 
 export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }: Props) {
@@ -62,7 +88,13 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
     e.preventDefault()
     if (!ref || !canSubmit) return
     setPhase({ step: 'sending' })
-    await submitRepository(ref)
+    try {
+      await submitRepository(ref)
+    } catch (err) {
+      const error = err instanceof SubmitError ? err.message : 'The server cannot be reached.'
+      setPhase({ step: 'edit', error: `${error} Please try again later.` })
+      return
+    }
     onSubmitted(ref.canonicalUrl)
     setPhase({ step: 'done', ref })
   }
@@ -120,7 +152,10 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
                 id="github-url"
                 autoFocus
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  setInput(e.target.value)
+                  setPhase({ step: 'edit' })
+                }}
                 disabled={phase.step === 'sending'}
                 placeholder="https://github.com/team/prototype"
                 spellCheck={false}
@@ -132,6 +167,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
               </p>
 
               <div className="mt-4 min-h-[3.5rem]" aria-live="polite">
+                {phase.step === 'edit' && phase.error && <Notice tone="error">{phase.error}</Notice>}
                 {input.trim() && !ref && (
                   <Notice tone="error">
                     This is not a GitHub repository link. Expected:{' '}
@@ -197,7 +233,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
                 {phase.step === 'sending' && (
                   <span className="flex items-center gap-2 text-sm text-slate-400">
                     <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-600 border-t-violet-400" />
-                    Sending…
+                    Our AI reads the repository (up to 2 minutes)…
                   </span>
                 )}
                 <button
@@ -222,13 +258,14 @@ function Done({ ref_, onAnother, onClose }: { ref_: RepoRef; onAnother: () => vo
       <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/15 text-2xl text-emerald-300">
         ✓
       </div>
-      <h3 className="mt-3 text-lg font-semibold text-white">Repository received</h3>
+      <h3 className="mt-3 text-lg font-semibold text-white">AI draft created</h3>
       <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-slate-400">
         <span className="font-mono text-slate-300">
           {ref_.owner}/{ref_.repo}
           {ref_.subdir ? `/${ref_.subdir}` : ''}
         </span>{' '}
-        will be scanned. Our team reviews the entry before it appears in the showroom.
+        was scanned, and our AI drafted its showroom entry. Our team reviews the draft before it is
+        published in the showroom.
       </p>
       <div className="mt-5 flex justify-center gap-3">
         <button onClick={onAnother} className="rounded-xl border border-white/15 px-4 py-2 text-sm hover:bg-white/10">
