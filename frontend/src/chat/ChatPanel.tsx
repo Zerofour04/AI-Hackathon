@@ -128,7 +128,7 @@ export function ChatPanel({ projects, state, run, collapsed, onToggle }: Props) 
                   : 'chat-markdown rounded-bl-md bg-white/[0.06] text-slate-200'
               }`}
             >
-              {msg.role === 'assistant' ? <Markdown>{msg.text}</Markdown> : msg.text}
+              {msg.role === 'assistant' ? <AssistantMarkdown text={msg.text} /> : msg.text}
             </div>
           </div>
         ))}
@@ -173,6 +173,14 @@ export function ChatPanel({ projects, state, run, collapsed, onToggle }: Props) 
       {/* TODO (polish): consent for visitor memory, "Welcome back" banner, "Delete my data" */}
     </aside>
   )
+}
+
+/** Images are not shown: loading one would send the visitor's IP address to its host. */
+const NO_IMAGES = ['img']
+
+/** An assistant message as Markdown, without images. */
+export function AssistantMarkdown({ text }: { text: string }) {
+  return <Markdown disallowedElements={NO_IMAGES}>{text}</Markdown>
 }
 
 function ChatIcon() {
