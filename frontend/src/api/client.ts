@@ -33,8 +33,14 @@ export const fetchDiagrams = (id: string): Promise<Diagram[]> =>
     z.object({ diagrams: z.array(DiagramSchema) }).transform((bundle) => bundle.diagrams),
   )
 
-export const assetUrl =(prototypeId: string, path: string): string =>
-  `/api/assets/${encodeURIComponent(prototypeId)}/${path}`
+/**
+ * URL of a prototype file. Each path segment is encoded, so "#" or "?" in a file name stays
+ * part of the name.
+ */
+export function assetUrl(prototypeId: string, path: string): string {
+  const segments = path.split('/').map(encodeURIComponent).join('/')
+  return `/api/assets/${encodeURIComponent(prototypeId)}/${segments}`
+}
 
 export type EventType =
   | 'tour_started'
