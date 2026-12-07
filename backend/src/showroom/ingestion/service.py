@@ -1,30 +1,30 @@
 """Ingest prototypes from local folders or GitHub into the database."""
 
 import logging
-import sqlite3
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import store
 from ..config import Settings
+from ..db import Connection
 from ..manifest.loader import ManifestError
 from ..models import Source
 from .extract import extract_from_directory
-from .github import GitHubClient, parse_github_url
+from .github import GitHubClient, GitHubError, parse_github_url
 
 log = logging.getLogger(__name__)
 
 
-def ingest_local(conn: sqlite3.Connection, repo_dir: Path, settings: Settings) -> str:
+def ingest_local(conn: Connection, repo_dir: Path, settings: Settings) -> str:
     extracted = extract_from_directory(repo_dir)
     source = Source(kind="local", url=None, extracted_at=datetime.now(UTC))
-    store.save_prototype(conn, extracted, source, settings.assets_dir)
+    store.save_prototype(conn, extracted, source)
     return extracted.manifest.id
 
 
 def ingest_github(
-    conn: sqlite3.Connection, github_url: str, settings: Settings, *, force: bool = False
+    conn: Connection, github_url: str, settings: Settings, *, force: bool = False
 ) -> tuple[str, bool]:
     """Ingest a GitHub repo. Returns (prototype id, whether anything changed).
 
@@ -40,6 +40,10 @@ def ingest_github(
 
         with tempfile.TemporaryDirectory() as tmp:
             repo_dir = client.download(ref, sha, Path(tmp))
+            if ref.subdir:
+                repo_dir = repo_dir / ref.subdir
+                if not repo_dir.is_dir():
+                    raise GitHubError(f"folder not found in repository: {ref.subdir}")
             extracted = extract_from_directory(repo_dir)
             prototype_id = extracted.manifest.id
 
@@ -54,13 +58,13 @@ def ingest_github(
                 commit_sha=sha,
                 extracted_at=datetime.now(UTC),
             )
-            store.save_prototype(conn, extracted, source, settings.assets_dir)
+            store.save_prototype(conn, extracted, source)
             return prototype_id, True
     finally:
         client.close()
 
 
-def seed_local_prototypes(conn: sqlite3.Connection, settings: Settings) -> list[str]:
+def seed_local_prototypes(conn: Connection, settings: Settings) -> list[str]:
     """Ingest every folder in `settings.seed_dir` that contains a showroom.yaml."""
     if not settings.seed_dir or not settings.seed_dir.is_dir():
         return []
@@ -73,7 +77,7 @@ def seed_local_prototypes(conn: sqlite3.Connection, settings: Settings) -> list[
     return ingested
 
 
-def _find_by_url(conn: sqlite3.Connection, url: str) -> tuple[str, str | None] | None:
+def _find_by_url(conn: Connection, url: str) -> tuple[str, str | None] | None:
     row = conn.execute(
         "SELECT id, commit_sha FROM prototypes WHERE source_url = ?", (url,)
     ).fetchone()

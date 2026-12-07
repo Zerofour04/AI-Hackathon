@@ -35,7 +35,8 @@ The backend's job is to **collect, store and serve enough data** about each prot
 - **Frontend:** React + TypeScript (Vite), in `frontend/`.
 - **Backend:** FastAPI, Python 3.12, managed with `uv`, in `backend/`.
 - **Bridge:** `bridge/showroom-bridge.js`, a small script that prototypes embed; uses Driver.js (MIT).
-- **Storage:** SQLite (extracted prototype data, visitor memory, events).
+- **Storage:** SQLite locally and in tests; Postgres (Neon) in production when `DATABASE_URL` is set. Same code via `showroom.db.Connection` (`?` placeholders). Captured screenshots are stored in the database, not on disk.
+- **Hosting:** Vercel project `ai-hackathon` with Services (`vercel.json`): `frontend/` as static Vite build, `backend/main.py` as FastAPI function; `/api/*` goes to the backend. Every push to `main` deploys.
 - **LLM:** behind an `LLMClient` interface; default is OpenAI tool calling.
 
 ## Core rules
@@ -63,9 +64,9 @@ Backend (`cd backend`):
 - `uv sync`: install dependencies
 - `uv run showroom serve --reload`: API on `http://localhost:8000`, docs at `/docs`; seeds `prototypes/*` on startup
 - `uv run showroom validate <folder>`: check a prototype's `showroom.yaml`
-- `uv run pytest` / `uv run ruff check .` / `uv run ruff format .`
+- `uv run pytest` / `uv run ruff check .` / `uv run ruff format .`; set `TEST_DATABASE_URL` to also run the API tests against Postgres (drops the showroom tables there)
 
-Backend layout (`backend/src/showroom/`): `manifest/` (schema, loader), `ingestion/` (GitHub tarball download, extraction of docs, Mermaid and assets), `store.py` (SQLite access), `models.py` (API models incl. `ContextBundle`), `api/` (routes), `agent/` (Alex). All routes live under `/api`; captured images are served at `/api/assets/{prototype_id}/{path}`.
+Backend layout (`backend/src/showroom/`): `manifest/` (schema, loader), `ingestion/` (GitHub tarball download, extraction of docs, Mermaid and assets; supports monorepo folders via `/tree/<branch>/<folder>`), `db.py` (SQLite/Postgres), `store.py` (data access), `models.py` (API models incl. `ContextBundle`), `api/` (routes), `agent/` (Alex). All routes live under `/api`; captured images are served at `/api/assets/{prototype_id}/{path}`.
 
 ## Team sync (auto-pull)
 

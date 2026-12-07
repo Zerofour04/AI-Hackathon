@@ -1,5 +1,14 @@
+"""Database access for SQLite (local development, tests) and Postgres (production).
+
+Code uses `?` placeholders and the small `Connection` API below; the Postgres
+adapter translates placeholders. Set DATABASE_URL to use Postgres.
+"""
+
 import sqlite3
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS prototypes (
@@ -13,7 +22,7 @@ CREATE TABLE IF NOT EXISTS prototypes (
 );
 
 CREATE TABLE IF NOT EXISTS documents (
-    id           INTEGER PRIMARY KEY,
+    id           {serial},
     prototype_id TEXT NOT NULL REFERENCES prototypes(id) ON DELETE CASCADE,
     kind         TEXT NOT NULL,
     path         TEXT NOT NULL,
@@ -21,11 +30,19 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 
 CREATE TABLE IF NOT EXISTS diagrams (
-    id           INTEGER PRIMARY KEY,
+    id           {serial},
     prototype_id TEXT NOT NULL REFERENCES prototypes(id) ON DELETE CASCADE,
     title        TEXT,
     source_path  TEXT NOT NULL,
     mermaid      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assets (
+    prototype_id TEXT NOT NULL REFERENCES prototypes(id) ON DELETE CASCADE,
+    path         TEXT NOT NULL,
+    media_type   TEXT NOT NULL,
+    content      {blob} NOT NULL,
+    PRIMARY KEY (prototype_id, path)
 );
 
 CREATE TABLE IF NOT EXISTS visitors (
@@ -43,7 +60,7 @@ CREATE TABLE IF NOT EXISTS memory (
 -- Events intentionally have no foreign key to prototypes: re-ingesting a
 -- prototype must not wipe its analytics. Deleting a visitor removes their events.
 CREATE TABLE IF NOT EXISTS events (
-    id           INTEGER PRIMARY KEY,
+    id           {serial},
     visitor_id   TEXT REFERENCES visitors(id) ON DELETE CASCADE,
     prototype_id TEXT NOT NULL,
     type         TEXT NOT NULL,
@@ -54,15 +71,70 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_prototype ON events(prototype_id, created_at);
 """
 
-
-def connect(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+SQLITE_TYPES = {"serial": "INTEGER PRIMARY KEY", "blob": "BLOB"}
+POSTGRES_TYPES = {"serial": "BIGSERIAL PRIMARY KEY", "blob": "BYTEA"}
 
 
-def init_db(conn: sqlite3.Connection) -> None:
-    conn.executescript(SCHEMA)
+class Connection:
+    """Thin wrapper so the rest of the code doesn't care which database is used.
+
+    Rows support `row["column"]` and `dict(row)` on both backends.
+    """
+
+    def __init__(self, raw: Any, dialect: str):
+        self.raw = raw
+        self.dialect = dialect
+
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> Any:
+        return self.raw.execute(self._sql(sql), params)
+
+    def executemany(self, sql: str, rows: Sequence[Sequence[Any]]) -> None:
+        if not rows:
+            return
+        if self.dialect == "postgres":
+            with self.raw.cursor() as cursor:
+                cursor.executemany(self._sql(sql), rows)
+        else:
+            self.raw.executemany(sql, rows)
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        if self.dialect == "postgres":
+            with self.raw.transaction():
+                yield
+        else:
+            self.raw.execute("BEGIN")
+            try:
+                yield
+            except BaseException:
+                self.raw.execute("ROLLBACK")
+                raise
+            self.raw.execute("COMMIT")
+
+    def init_schema(self) -> None:
+        if self.dialect == "postgres":
+            self.raw.execute(SCHEMA.format(**POSTGRES_TYPES))
+        else:
+            self.raw.executescript(SCHEMA.format(**SQLITE_TYPES))
+
+    def close(self) -> None:
+        self.raw.close()
+
+    def _sql(self, sql: str) -> str:
+        return sql.replace("?", "%s") if self.dialect == "postgres" else sql
+
+
+def connect(database_url: str | None, sqlite_path: Path) -> Connection:
+    if database_url:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        raw = psycopg.connect(database_url, autocommit=True, row_factory=dict_row)
+        return Connection(raw, "postgres")
+
+    sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+    raw = sqlite3.connect(sqlite_path, check_same_thread=False, isolation_level=None)
+    raw.row_factory = sqlite3.Row
+    raw.execute("PRAGMA foreign_keys = ON")
+    raw.execute("PRAGMA journal_mode = WAL")
+    return Connection(raw, "sqlite")

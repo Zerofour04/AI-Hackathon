@@ -10,7 +10,7 @@ import httpx
 
 GITHUB_URL = re.compile(
     r"^https://github\.com/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+?)(?:\.git)?"
-    r"(?:/tree/(?P<ref>[^/?#]+))?/?$"
+    r"(?:/tree/(?P<ref>[^/?#]+)(?:/(?P<subdir>[^?#]+?))?)?/?$"
 )
 API = "https://api.github.com"
 MAX_ARCHIVE_MEMBERS = 20_000
@@ -26,18 +26,28 @@ class RepoRef:
     owner: str
     repo: str
     ref: str | None  # branch or tag; None means the default branch
+    subdir: str | None = None  # prototype folder inside a monorepo
 
     @property
     def canonical_url(self) -> str:
-        base = f"https://github.com/{self.owner}/{self.repo}"
-        return f"{base}/tree/{self.ref}" if self.ref else base
+        url = f"https://github.com/{self.owner}/{self.repo}"
+        if self.ref:
+            url += f"/tree/{self.ref}"
+        if self.subdir:
+            url += f"/{self.subdir}"
+        return url
 
 
 def parse_github_url(url: str) -> RepoRef:
     match = GITHUB_URL.match(url.strip())
     if not match:
-        raise GitHubError("expected a URL like https://github.com/<owner>/<repo>[/tree/<branch>]")
-    return RepoRef(match["owner"], match["repo"], match["ref"])
+        raise GitHubError(
+            "expected a URL like https://github.com/<owner>/<repo>[/tree/<branch>[/<folder>]]"
+        )
+    subdir = match["subdir"]
+    if subdir and (".." in subdir.split("/") or subdir.startswith("/")):
+        raise GitHubError("invalid folder in URL")
+    return RepoRef(match["owner"], match["repo"], match["ref"], subdir)
 
 
 class GitHubClient:

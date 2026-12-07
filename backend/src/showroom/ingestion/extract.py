@@ -16,6 +16,7 @@ MAX_MARKDOWN_FILES = 200
 MAX_MARKDOWN_BYTES = 1024 * 1024
 MAX_DIAGRAMS_PER_FILE = 20
 MAX_DIAGRAMS_TOTAL = 100
+MAX_ASSET_BYTES = 4 * 1024 * 1024  # Vercel Function responses are limited to 4.5 MB
 
 
 @dataclass
@@ -45,6 +46,9 @@ def extract_from_directory(repo_dir: Path) -> ExtractedPrototype:
             break
 
     assets = [(s.image, repo_dir / s.image) for s in manifest.steps if s.image]
+    too_large = [rel for rel, path in assets if path.stat().st_size > MAX_ASSET_BYTES]
+    if too_large:
+        raise ManifestError([f"image larger than 4 MB: {rel}" for rel in too_large])
     return ExtractedPrototype(manifest, documents, diagrams, assets)
 
 

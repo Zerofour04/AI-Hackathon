@@ -27,3 +27,6 @@ __pycache__/
 
 # Backend runtime data (SQLite, extracted assets)
 backend/data/
+.vercel
+.env*
+!.env.example

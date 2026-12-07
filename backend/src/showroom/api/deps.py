@@ -1,20 +1,19 @@
 import secrets
-import sqlite3
 from collections.abc import Iterator
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
 
 from ..config import Settings
-from ..db import connect
+from ..db import Connection, connect
 
 
 def get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def get_conn(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[sqlite3.Connection]:
-    conn = connect(settings.database_path)
+def get_conn(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[Connection]:
+    conn = connect(settings.database_url, settings.sqlite_path)
     try:
         yield conn
     finally:
@@ -33,5 +32,5 @@ def require_admin(
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-ConnDep = Annotated[sqlite3.Connection, Depends(get_conn)]
+ConnDep = Annotated[Connection, Depends(get_conn)]
 AdminDep = Depends(require_admin)

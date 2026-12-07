@@ -12,7 +12,9 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
 
-    # Where SQLite and extracted assets live. Mount a persistent volume here in production.
+    # Postgres connection string (set automatically by the Neon integration on Vercel).
+    # If unset, a local SQLite file in `data_dir` is used.
+    database_url: str | None = None
     data_dir: Path = BACKEND_DIR / "data"
     # Local prototype folders (each with a showroom.yaml) ingested on startup.
     seed_dir: Path | None = REPO_ROOT / "prototypes"
@@ -26,12 +28,8 @@ class Settings(BaseSettings):
     max_repo_bytes: int = 50 * 1024 * 1024
 
     @property
-    def database_path(self) -> Path:
+    def sqlite_path(self) -> Path:
         return self.data_dir / "showroom.sqlite3"
-
-    @property
-    def assets_dir(self) -> Path:
-        return self.data_dir / "assets"
 
 
 @lru_cache

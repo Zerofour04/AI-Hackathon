@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from .. import store
 from ..ingestion.github import GitHubError
@@ -42,8 +42,8 @@ def sync_prototype(prototype_id: str, conn: ConnDep, settings: SettingsDep):
 
 
 @router.delete("/{prototype_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[AdminDep])
-def delete_prototype(prototype_id: str, conn: ConnDep, settings: SettingsDep):
-    if not store.delete_prototype(conn, prototype_id, settings.assets_dir):
+def delete_prototype(prototype_id: str, conn: ConnDep):
+    if not store.delete_prototype(conn, prototype_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "prototype not found")
 
 
@@ -80,3 +80,25 @@ def _ingest(conn, github_url: str, settings, *, force: bool) -> str:
 
 def _summary(conn, prototype_id: str) -> PrototypeSummary:
     return next(p for p in store.list_prototypes(conn) if p.id == prototype_id)
+
+
+assets_router = APIRouter(tags=["assets"])
+
+# Assets come from third-party repos (e.g. SVGs). Opened directly, they must not be able
+# to run scripts on the showroom origin.
+ASSET_HEADERS = {
+    "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; "
+    "style-src 'unsafe-inline'",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "public, max-age=300",
+}
+
+
+@assets_router.get("/assets/{prototype_id}/{path:path}")
+def get_asset(prototype_id: str, path: str, conn: ConnDep):
+    """Captured screenshots, as referenced by `steps[].image` in the manifest."""
+    asset = store.get_asset(conn, prototype_id, path)
+    if not asset:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "asset not found")
+    media_type, content = asset
+    return Response(content=content, media_type=media_type, headers=ASSET_HEADERS)
