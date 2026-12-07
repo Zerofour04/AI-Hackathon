@@ -62,4 +62,4 @@ contacts:
   - name: Team Ledger
     role: Team
     email: ledger-team@example.org
-preview: assets/preview.gif  # generated: python -m showroom.agent.preview --accent "#a78bfa"
+preview: assets/preview.gif  # generated: python -m showroom.agent.preview --accent "#a78bfa" --ai
