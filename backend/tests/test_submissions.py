@@ -238,3 +238,56 @@ def manual(tmp_path):
 
 def test_auto_publish_can_be_turned_off(manual):
     assert submit(manual).json()["status"] == "draft"
+
+
+GUESS = {"label": "Jane Doe (LinkedIn, unconfirmed)", "url": "https://www.linkedin.com/in/jane-doe"}
+REPO_LINK = {"label": "GitHub", "url": URL}
+
+
+def guessing_harvester(url: str) -> HarvestResult:
+    """A valid draft with a LinkedIn profile that the opt-in people search only guessed."""
+    result = valid_harvester(url)
+    links = {"links": [REPO_LINK, GUESS]}
+    return result.model_copy(update={"manifest": result.manifest | links})
+
+
+def public_pages(api, prototype_id: str) -> list[str]:
+    """Everything the showroom serves about a prototype; each of these routes reads the store."""
+    paths = ["/api/prototypes", "/api/projects", "/api/topics", f"/api/projects/{prototype_id}"]
+    paths += [f"/api/prototypes/{prototype_id}", f"/api/prototypes/{prototype_id}/context"]
+    return [api.get(path).text for path in paths]
+
+
+def confirm_guess_and_publish_again(api, body: dict) -> None:
+    """The showroom never shows the guess and the draft keeps it, until the team confirms it."""
+    headers = {"X-Edit-Token": body["edit_token"]}
+    path = f"/api/submissions/{body['id']}"
+    assert not any(GUESS["url"] in page for page in public_pages(api, "meeting-bot"))
+    draft = api.get(path, headers=headers).json()
+    assert draft["status"] == "published" and draft["problems"] == []
+    assert draft["manifest"]["links"] == [REPO_LINK, GUESS]  # for the confirm screen
+    # Confirm: the label without "unconfirmed", then publish again. update_draft has no status
+    # check, and the second publish updates the prototype.
+    confirmed = GUESS | {"label": "Jane Doe (LinkedIn)"}
+    manifest = draft["manifest"] | {"links": [REPO_LINK, confirmed]}
+    assert api.put(path, json={"manifest": manifest}, headers=headers).status_code == 200
+    assert api.post(f"{path}/publish", headers=headers).status_code == 200
+    links = api.get("/api/prototypes/meeting-bot").json()["links"]
+    assert [link["label"] for link in links] == ["GitHub", "Jane Doe (LinkedIn)"]
+
+
+def test_auto_publish_leaves_out_an_unconfirmed_link(api):
+    api.app.state.harvester = guessing_harvester
+    body = submit(api).json()
+    assert body["status"] == "published"
+    confirm_guess_and_publish_again(api, body)
+
+
+def test_publish_leaves_out_an_unconfirmed_link(manual):
+    manual.app.state.harvester = guessing_harvester
+    body = submit(manual).json()
+    assert body["status"] == "draft"
+    headers = {"X-Edit-Token": body["edit_token"]}
+    published = manual.post(f"/api/submissions/{body['id']}/publish", headers=headers)
+    assert published.json()["status"] == "published"
+    confirm_guess_and_publish_again(manual, body)

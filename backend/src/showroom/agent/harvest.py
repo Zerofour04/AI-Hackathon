@@ -38,7 +38,7 @@ from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, TypeAdapter
 
 from ..config import get_settings
-from ..harvest import HarvestError, HarvestResult
+from ..harvest import UNCONFIRMED_LINKEDIN, HarvestError, HarvestResult
 from ..ingestion.extract import (
     MAX_ASSET_BYTES,
     MAX_DIAGRAMS_TOTAL,
@@ -751,7 +751,7 @@ def _links(found: list[dict], ref: RepoRef, authors: list[Author]) -> list[dict]
         links.append(_author_link(author.name, site, url))
     links += found
     links += [
-        _author_link(author.name, "LinkedIn, unconfirmed", author.suggested_linkedin)
+        _author_link(author.name, UNCONFIRMED_LINKEDIN, author.suggested_linkedin)
         for author in authors
         if author.suggested_linkedin
     ]

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from . import store
 from .db import Connection
-from .harvest import Harvester, HarvestError, HarvestResult
+from .harvest import Harvester, HarvestError, HarvestResult, is_unconfirmed
 from .manifest.loader import format_validation_error
 from .manifest.schema import Manifest
 from .models import AssetFile, Diagram, Document, Source, SubmissionCreated, SubmissionView
@@ -152,6 +152,10 @@ def publish(conn: Connection, submission_id: str) -> SubmissionView:
         raise PublishError(view.problems)
 
     manifest = Manifest.model_validate(view.manifest)
+    # A guessed link stays in the draft for the team to confirm or delete; the showroom never
+    # shows it, also not after an auto-publish.
+    links = [link for link in manifest.links if not is_unconfirmed(link.label)]
+    manifest = manifest.model_copy(update={"links": links})
     commit_sha = conn.execute(
         "SELECT commit_sha FROM submissions WHERE id = ?", (submission_id,)
     ).fetchone()["commit_sha"]

@@ -43,6 +43,19 @@ class HarvestResult(BaseModel):
 
 Harvester = Callable[[str], HarvestResult]
 
+#: Site in the label of a link that a harvester only guessed: "<name> (LinkedIn, unconfirmed)".
+#: The draft keeps such a link, so that the team can confirm it (label "<name> (LinkedIn)") or
+#: delete it; publishing leaves it out (:func:`showroom.submissions.publish`).
+UNCONFIRMED_LINKEDIN = "LinkedIn, unconfirmed"
+
+
+def is_unconfirmed(label: str) -> bool:
+    """True if a link label ends with the marker of a guess that the team has not confirmed yet.
+
+    :param label: The label of a manifest link.
+    """
+    return label.endswith(f"({UNCONFIRMED_LINKEDIN})")
+
 
 def load_harvester(spec: str) -> Harvester:
     module_name, _, attribute = spec.partition(":")
