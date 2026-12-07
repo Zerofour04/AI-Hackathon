@@ -31,7 +31,7 @@ export function WelcomeDialog({ projectCount, topicCount, onClose }: Props) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="welcome-title"
-        className="relative w-full max-w-2xl overflow-hidden rounded-3xl border border-white/10 bg-space-900 shadow-2xl"
+        className="relative w-full max-w-2xl overflow-hidden rounded-3xl border border-white/10 bg-space-900 shadow-2xl max-md:max-h-full max-md:overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Decorative planet */}
@@ -45,7 +45,7 @@ export function WelcomeDialog({ projectCount, topicCount, onClose }: Props) {
           aria-hidden
         />
 
-        <div className="relative px-10 pt-10 pb-8">
+        <div className="relative px-10 pt-10 pb-8 max-md:px-6 max-md:pt-8 max-md:pb-6">
           <p className="text-xs font-semibold tracking-[0.2em] text-violet-300 uppercase">
             {EVENT.name} · {eventDateLabel}
           </p>
@@ -57,7 +57,7 @@ export function WelcomeDialog({ projectCount, topicCount, onClose }: Props) {
             {` ${PRODUCT_NAME}`} shows what each team built, how it works and what it cannot do yet, even when the team is not here.
           </p>
 
-          <ol className="mt-7 grid grid-cols-3 gap-3">
+          <ol className="mt-7 grid grid-cols-3 gap-3 max-md:grid-cols-1">
             <Hint number={1} title="Pick a planet">
               Every planet is a prototype, grouped around the sun of its topic. Click one to see the details.
             </Hint>
@@ -69,7 +69,7 @@ export function WelcomeDialog({ projectCount, topicCount, onClose }: Props) {
             </Hint>
           </ol>
 
-          <div className="mt-8 flex items-center justify-between gap-4">
+          <div className="mt-8 flex items-center justify-between gap-4 max-md:flex-col-reverse max-md:items-stretch">
             <p className="text-xs text-slate-500">
               Hosted by {EVENT.host} · Organized by {EVENT.organizer}
             </p>

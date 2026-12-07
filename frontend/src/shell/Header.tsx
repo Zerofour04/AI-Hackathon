@@ -12,8 +12,9 @@ interface Props {
 
 export function Header({ topics, state, run, setSearch, backendOnline, onAddPrototype }: Props) {
   const inTour = state.tour !== null
+  // Below md (phones): logo and "Add prototype" in the first row, then the search, then the topics.
   return (
-    <header className="relative z-20 flex items-center gap-6 border-b border-white/10 bg-space-900/80 px-6 py-3 backdrop-blur">
+    <header className="relative z-20 flex items-center gap-6 border-b border-white/10 bg-space-900/80 px-6 py-3 backdrop-blur max-md:flex-wrap max-md:gap-x-3 max-md:gap-y-2.5 max-md:px-4">
       <button
         className="flex shrink-0 items-center gap-2.5"
         onClick={() => run({ type: 'endTour' }, { type: 'closeDetail' }, { type: 'filter', topic: null }, { type: 'highlight', ids: [] })}
@@ -28,7 +29,7 @@ export function Header({ topics, state, run, setSearch, backendOnline, onAddProt
         </span>
       </button>
 
-      <label className="relative w-72 shrink-0">
+      <label className="relative w-72 shrink-0 max-md:order-last max-md:w-full">
         <span className="sr-only">Search projects</span>
         <svg viewBox="0 0 20 20" className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 fill-slate-400" aria-hidden>
           <path d="M8.5 3a5.5 5.5 0 0 1 4.38 8.83l3.65 3.64-1.06 1.06-3.64-3.65A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" />
@@ -39,11 +40,11 @@ export function Header({ topics, state, run, setSearch, backendOnline, onAddProt
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search projects, teams, problems…"
           disabled={inTour}
-          className="w-full rounded-full border border-white/10 bg-white/5 py-2 pr-4 pl-9 text-sm placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none disabled:opacity-40"
+          className="w-full rounded-full border border-white/10 bg-white/5 py-2 pr-4 pl-9 text-sm placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none disabled:opacity-40 max-md:text-base"
         />
       </label>
 
-      <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto" aria-label="Filter by topic">
+      <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto max-md:order-last" aria-label="Filter by topic">
         <TopicChip label="All" active={state.topicFilter === null} disabled={inTour} onClick={() => run({ type: 'filter', topic: null })} />
         {topics.map((topic) => (
           <TopicChip
@@ -65,7 +66,7 @@ export function Header({ topics, state, run, setSearch, backendOnline, onAddProt
 
       <button
         onClick={onAddPrototype}
-        className="flex shrink-0 items-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-500/15 px-4 py-1.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/25"
+        className="flex shrink-0 items-center gap-1.5 rounded-full border border-violet-400/40 bg-violet-500/15 px-4 py-1.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/25 max-md:ml-auto"
       >
         <span className="text-base leading-none">+</span> Add prototype
       </button>

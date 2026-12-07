@@ -4,13 +4,15 @@
  * this session.
  *
  * Submitting calls POST /api/submissions (docs/PROJECT.md §8): the AI harvester
- * drafts the showroom entry, and the team reviews it before it is published.
+ * drafts the showroom entry. A valid draft is published at once (auto-publish,
+ * the backend default); a draft with problems waits for the team's review.
  */
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { z } from 'zod'
 import type { Command } from '../actions/commands'
 import type { Project } from '../data/types'
 import { checkDuplicate, parseGithubUrl, type KnownRepo, type RepoRef } from './githubUrl'
+import { privateLink, type PrivateSubmission } from './privateLink'
 
 interface Props {
   projects: Project[]
@@ -18,22 +20,31 @@ interface Props {
   submitted: string[]
   onSubmitted: (canonicalUrl: string) => void
   run: (...commands: Command[]) => void
+  /** A submission opened from its private link: the dialog shows it instead of the form. */
+  reopen: PrivateSubmission | null
   onClose: () => void
 }
 
-type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | { step: 'done'; ref: RepoRef }
+type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | { step: 'done'; ref: RepoRef; published: boolean; link: string }
 
 /** An error message from the backend that can be shown as it is. */
 class SubmitError extends Error {}
 
 /** The fields of the created submission that the dialog needs. */
-const SubmissionSchema = z.object({ status: z.string(), error: z.string().nullable() })
+const SubmissionSchema = z.object({ id: z.string(), status: z.string(), error: z.string().nullable(), edit_token: z.string() })
+
+/** What the dialog shows of a submission reopened from its private link. */
+const SubmissionViewSchema = z.object({ github_url: z.string(), status: z.string(), problems: z.array(z.string()) })
+
+type SubmissionView = z.infer<typeof SubmissionViewSchema>
 
 /**
  * Creates the submission; the backend harvests the repository before it answers.
  * A failed harvest also answers 201, with status "failed" and the reason in `error`.
+ * Returns whether the prototype is live now ("published"), and the private link that
+ * reopens the submission (the backend shows its edit token only once).
  */
-async function submitRepository(ref: RepoRef): Promise<void> {
+async function submitRepository(ref: RepoRef): Promise<{ published: boolean; link: string }> {
   const res = await fetch('/api/submissions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -43,6 +54,10 @@ async function submitRepository(ref: RepoRef): Promise<void> {
   if (!res.ok) throw new SubmitError(detailOf(body) ?? `The server answered with HTTP ${res.status}.`)
   const submission = SubmissionSchema.parse(body)
   if (submission.status === 'failed') throw new SubmitError(submission.error ?? 'The scan failed.')
+  return {
+    published: submission.status === 'published',
+    link: privateLink({ id: submission.id, token: submission.edit_token }),
+  }
 }
 
 /** FastAPI puts the message in `detail`: a text, or a list of validation errors. */
@@ -54,7 +69,17 @@ function detailOf(body: unknown): string | null {
   return typeof message === 'string' ? message : null
 }
 
-export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }: Props) {
+/** Loads a submission with its edit token: GET /api/submissions/{id} with the X-Edit-Token header. */
+async function loadSubmission({ id, token }: PrivateSubmission): Promise<SubmissionView> {
+  const res = await fetch(`/api/submissions/${encodeURIComponent(id)}`, { headers: { 'X-Edit-Token': token } })
+  const body: unknown = await res.json().catch(() => null)
+  // The backend answers 404 for an unknown id and for a wrong token alike.
+  if (res.status === 404) throw new SubmitError('This private link is not valid.')
+  if (!res.ok) throw new SubmitError(detailOf(body) ?? `The server answered with HTTP ${res.status}.`)
+  return SubmissionViewSchema.parse(body)
+}
+
+export function SubmitDialog({ projects, submitted, onSubmitted, run, reopen, onClose }: Props) {
   const [input, setInput] = useState('')
   const [phase, setPhase] = useState<Phase>({ step: 'edit' })
 
@@ -88,15 +113,16 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
     e.preventDefault()
     if (!ref || !canSubmit) return
     setPhase({ step: 'sending' })
+    let result: { published: boolean; link: string }
     try {
-      await submitRepository(ref)
+      result = await submitRepository(ref)
     } catch (err) {
       const error = err instanceof SubmitError ? err.message : 'The server cannot be reached.'
       setPhase({ step: 'edit', error: `${error} Please try again later.` })
       return
     }
     onSubmitted(ref.canonicalUrl)
-    setPhase({ step: 'done', ref })
+    setPhase({ step: 'done', ref, ...result })
   }
 
   function reset() {
@@ -106,26 +132,28 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
 
   return (
     <div
-      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm max-md:p-0"
       onClick={() => phase.step !== 'sending' && onClose()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="submit-title"
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-space-900 shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-space-900 shadow-2xl max-md:rounded-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-1 bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400" />
         <div className="flex items-start justify-between gap-4 px-6 pt-5">
           <div>
             <h2 id="submit-title" className="text-xl font-semibold text-white">
-              Add a prototype
+              {reopen ? 'Your submission' : 'Add a prototype'}
             </h2>
-            <p className="mt-1 text-sm leading-relaxed text-slate-400">
-              Paste the GitHub link of your repository. We scan it and prepare the showroom entry. A{' '}
-              <code className="text-slate-300">showroom.yaml</code> in the repository is optional and improves the result.
-            </p>
+            {!reopen && (
+              <p className="mt-1 text-sm leading-relaxed text-slate-400">
+                Paste the GitHub link of your repository. We scan it and prepare the showroom entry. A{' '}
+                <code className="text-slate-300">showroom.yaml</code> in the repository is optional and improves the result.
+              </p>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -138,8 +166,10 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
         </div>
 
         <div className="px-6 pt-5 pb-6">
-          {phase.step === 'done' ? (
-            <Done ref_={phase.ref} onAnother={reset} onClose={onClose} />
+          {reopen ? (
+            <Reopened submission={reopen} onClose={onClose} />
+          ) : phase.step === 'done' ? (
+            <Done ref_={phase.ref} published={phase.published} link={phase.link} onAnother={reset} onClose={onClose} />
           ) : (
             <form onSubmit={onSubmit}>
               <label
@@ -160,7 +190,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
                 placeholder="https://github.com/team/prototype"
                 spellCheck={false}
                 autoComplete="off"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 font-mono text-sm placeholder:text-slate-600 focus:border-violet-400/60 focus:outline-none disabled:opacity-50"
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 font-mono text-sm placeholder:text-slate-600 focus:border-violet-400/60 focus:outline-none disabled:opacity-50 max-md:text-base"
               />
               <p className="mt-1.5 text-xs text-slate-500">
                 Monorepo? Link the folder: <span className="font-mono">…/tree/main/apps/my-prototype</span>
@@ -192,7 +222,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
                       )}
                     </Notice>
                   ) : (
-                    <Notice tone="error">You already submitted this repository. Our team is reviewing it.</Notice>
+                    <Notice tone="error">You already submitted this repository.</Notice>
                   ))}
                 {check?.kind === 'sameRepo' && ref && (
                   <Notice tone="warn">
@@ -252,21 +282,26 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
   )
 }
 
-function Done({ ref_, onAnother, onClose }: { ref_: RepoRef; onAnother: () => void; onClose: () => void }) {
+function Done(props: { ref_: RepoRef; published: boolean; link: string; onAnother: () => void; onClose: () => void }) {
+  const { ref_, published, link, onAnother, onClose } = props
   return (
     <div className="text-center">
       <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/15 text-2xl text-emerald-300">
         ✓
       </div>
-      <h3 className="mt-3 text-lg font-semibold text-white">AI draft created</h3>
+      <h3 className="mt-3 text-lg font-semibold text-white">
+        {published ? 'Your prototype is live in the showroom now.' : 'Draft created.'}
+      </h3>
       <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-slate-400">
         <span className="font-mono text-slate-300">
           {ref_.owner}/{ref_.repo}
           {ref_.subdir ? `/${ref_.subdir}` : ''}
         </span>{' '}
-        was scanned, and our AI drafted its showroom entry. Our team reviews the draft before it is
-        published in the showroom.
+        {published
+          ? 'was scanned, and our AI wrote its showroom entry. Reload the page to see its planet.'
+          : 'was scanned, and our AI drafted its showroom entry. The team reviews it before it is published.'}
       </p>
+      <PrivateLinkBox link={link} />
       <div className="mt-5 flex justify-center gap-3">
         <button onClick={onAnother} className="rounded-xl border border-white/15 px-4 py-2 text-sm hover:bg-white/10">
           Submit another
@@ -276,6 +311,89 @@ function Done({ ref_, onAnother, onClose }: { ref_: RepoRef; onAnother: () => vo
           className="rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-400"
         >
           Done
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** The private link to the submission, with a copy button: the edit token is shown only once. */
+function PrivateLinkBox({ link }: { link: string }) {
+  const [copy, setCopy] = useState<'idle' | 'done' | 'failed'>('idle')
+  // Promise.resolve() also turns a missing clipboard API (a page without HTTPS) into a failure.
+  const copyLink = () =>
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(link))
+      .then(
+        () => setCopy('done'),
+        () => setCopy('failed'),
+      )
+  return (
+    <div className="mt-4 rounded-lg border border-white/10 bg-white/5 p-3 text-left">
+      <label htmlFor="private-link" className="block text-xs leading-relaxed text-slate-400">
+        Keep this private link. It reopens your submission, and anyone who has it can change the entry.
+      </label>
+      <div className="mt-2 flex gap-2">
+        <input
+          id="private-link"
+          readOnly
+          value={link}
+          onFocus={(e) => e.currentTarget.select()}
+          className="min-w-0 flex-1 rounded-md border border-white/10 bg-black/30 px-2 py-1.5 font-mono text-xs text-slate-300"
+        />
+        <button type="button" onClick={copyLink} className="shrink-0 rounded-md border border-white/15 px-3 text-xs hover:bg-white/10">
+          {copy === 'done' ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      {copy === 'failed' && <p className="mt-1.5 text-xs text-amber-300">This browser blocks copying. Select the link and copy it.</p>}
+    </div>
+  )
+}
+
+/** A submission reopened from its private link: whether it is live, and what blocks publishing. */
+function Reopened({ submission, onClose }: { submission: PrivateSubmission; onClose: () => void }) {
+  const [view, setView] = useState<SubmissionView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let current = true
+    loadSubmission(submission).then(
+      (loaded) => {
+        if (current) setView(loaded)
+      },
+      (err) => {
+        if (current) setError(err instanceof SubmitError ? err.message : 'The server cannot be reached.')
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [submission])
+
+  if (error) return <Notice tone="error">{error}</Notice>
+  if (!view) return <p className="text-sm text-slate-400">Loading your submission…</p>
+  return (
+    <div className="space-y-3">
+      <p className="font-mono text-sm text-slate-300">{view.github_url.replace('https://github.com/', '')}</p>
+      {view.status === 'published' ? (
+        <Notice tone="ok">Your prototype is live in the showroom.</Notice>
+      ) : (
+        <Notice tone="warn">Draft: the team reviews it before it is published.</Notice>
+      )}
+      {view.problems.length > 0 && (
+        <div className="text-sm leading-relaxed text-slate-300">
+          <p className="text-xs font-semibold tracking-[0.14em] text-slate-400 uppercase">What blocks publishing</p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-5">
+            {view.problems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+          <p className="mt-2 text-slate-400">To fix it, send this private link to the team.</p>
+        </div>
+      )}
+      <div className="flex justify-end">
+        <button onClick={onClose} className="rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-400">
+          Close
         </button>
       </div>
     </div>

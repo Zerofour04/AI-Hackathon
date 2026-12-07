@@ -16,7 +16,14 @@ body,
 
 body {
   @apply bg-space-950 font-sans text-slate-100 antialiased;
-  min-width: 1280px;
+}
+
+/* The showroom is a desktop layout. Phones (below Tailwind's md, 48rem) keep their own width,
+   so that the header and the "Add a prototype" dialog fit there: the QR code opens /?add=1. */
+@media (min-width: 48rem) {
+  body {
+    min-width: 1280px;
+  }
 }
 
 /* --- Space view ------------------------------------------------------------ */

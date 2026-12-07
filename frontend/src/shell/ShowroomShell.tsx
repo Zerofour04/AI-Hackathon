@@ -3,7 +3,7 @@
  * tour of one project) in the middle, the guide chat on the right.
  * See docs/PROJECT.md §3.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useShowroom } from '../actions/useShowroom'
 import { ChatPanel } from '../chat/ChatPanel'
 import { TourView } from '../demo/TourView'
@@ -11,19 +11,40 @@ import { useProjects } from '../data/useProjects'
 import { DiagramViewer } from '../diagrams/DiagramViewer'
 import { SpaceView } from '../space/SpaceView'
 import { SubmitDialog } from '../submit/SubmitDialog'
+import { privateSubmissionFromHash } from '../submit/privateLink'
 import { DetailPanel } from './DetailPanel'
 import { EventInfoCard } from './EventInfoCard'
 import { WelcomeDialog } from './WelcomeDialog'
 import { welcomeAlreadySeen } from './welcomeStorage'
 import { Header } from './Header'
 
+/** The QR code at the event links to /?add=1, which opens "Add a prototype" at once. */
+function openedToAdd(): boolean {
+  return new URLSearchParams(window.location.search).get('add') === '1'
+}
+
 export function ShowroomShell() {
   const { projects, topics, topicColor, loading, backendOnline } = useProjects()
   const { state, run, setSearch } = useShowroom(projects)
   const [chatCollapsed, setChatCollapsed] = useState(false)
-  const [submitOpen, setSubmitOpen] = useState(false)
+  // A private link (#submission=…&token=…) reopens a submission in the same dialog.
+  const [reopen, setReopen] = useState(() => privateSubmissionFromHash(window.location.hash))
+  const [submitOpen, setSubmitOpen] = useState(() => openedToAdd() || reopen !== null)
   const [submitted, setSubmitted] = useState<string[]>([])
-  const [welcomeOpen, setWelcomeOpen] = useState(() => !welcomeAlreadySeen())
+  // A visitor who came to add a prototype, or with a private link, skips the welcome screen.
+  // It is not marked as seen, so it shows next time.
+  const [welcomeOpen, setWelcomeOpen] = useState(() => !openedToAdd() && reopen === null && !welcomeAlreadySeen())
+
+  // Clean the address once the dialog is open: a reload must not open it again, and the
+  // edit token of a private link must not stay in the address bar.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const fromLink = privateSubmissionFromHash(url.hash) !== null
+    if (url.searchParams.get('add') !== '1' && !fromLink) return
+    url.searchParams.delete('add')
+    if (fromLink) url.hash = ''
+    history.replaceState(history.state, '', url)
+  }, [])
 
   const byId = (id: string | null) => projects.find((p) => p.manifest.id === id)
   const selected = byId(state.selectedId)
@@ -88,7 +109,11 @@ export function ShowroomShell() {
           submitted={submitted}
           onSubmitted={(url) => setSubmitted((s) => [...s, url])}
           run={run}
-          onClose={() => setSubmitOpen(false)}
+          reopen={reopen}
+          onClose={() => {
+            setSubmitOpen(false)
+            setReopen(null)
+          }}
         />
       )}
     </div>
