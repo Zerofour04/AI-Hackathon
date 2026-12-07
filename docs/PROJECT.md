@@ -180,7 +180,10 @@ steps:
 | `request_handover(summary)` *(stretch)* | Visitor wants a call with the team | requires visitor confirmation in the UI |
 | `recommend_prototypes(need)` *(stretch)* | Concierge across all prototypes | read-only |
 
-The backend returns `{ text, actions[] }`. The **frontend executes only actions whose IDs are declared in the manifest**; everything else is dropped and logged.
+The tools map to the frontend's commands (`showStep`, `highlightAnchor`, and for the space view
+`filter`, `highlight`, `openDetail`, `startTour`, …; see §8 Chat). The backend streams them as
+`event: action` and drops every command with unknown ids; the **frontend executes only commands
+whose IDs are declared** (`guardCommand`), as a second check.
 
 ### Honesty rules (system prompt)
 
@@ -273,34 +276,16 @@ Until then `basic_harvest` is used, which only works for repos that already cont
   "challenges": ["..."],
   "learnings": ["..."],
   "links": [{ "label": "GitHub", "url": "https://..." }],
-  "contacts": [{ "name": "Team Ledger", "role": "Team", "email": "ledger-team@example.org" }]
+  "contacts": [{ "name": "Team Ledger", "role": "Team", "email": "ledger-team@example.org" }],
+  "preview_url": "/api/assets/invoice-ai/assets/preview.gif"
 }
 ```
 
 The fields come from the manifest (`topic`, `size`, `goal`, `challenges`, `learnings`, `links`,
 `contacts`, all optional; `title` = `name`; `goal` falls back to `one_liner`; `contacts` falls back
 to `team`). The harvester fills them, the team reviews them before publishing.
-
-### Agent commands
-
-The agent controls the visitor's showroom UI with commands stored per session
-(`session_id` = a UUID the frontend creates per visitor tab).
-
-| Type | Payload | Frontend action |
-|---|---|---|
-| `highlight` | `{ "ids": ["invoice-ai", ...] }` | Highlight these project cards |
-| `filter` | `{ "topic": "Finance" }` or `{ "topic": null }` | Filter cards by topic / clear filter |
-| `openDetail` | `{ "id": "invoice-ai" }` | Open the project's detail view |
-| `startTour` | `{ "id": "invoice-ai" }` | Start the guided tour of the project |
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/api/sessions/{session_id}/commands?after={last_id}` | New commands, oldest first. The frontend polls this (e.g. every second) |
-| POST | `/api/sessions/{session_id}/commands` | Issue a command (`X-Admin-Token`; for tests and external agents) |
-
-Inside the backend the agent calls `showroom.commands.issue_command(conn, session_id, command)`.
-Every command is validated: unknown project ids or topics are rejected with a `CommandError`
-whose message lists the valid values, so the agent can correct itself.
+`preview_url` is set when the manifest has `preview: <image path in the repo>`, e.g. an animated
+GIF that the harvester adds; it is stored and served like the step images (else `null`).
 
 ### Demo material
 
@@ -342,7 +327,8 @@ the HTTP endpoints are for inspecting the same data.
 
 ### Chat: `POST /api/chat`
 
-Request:
+Request (`prototype_id` is the open project, or left out / `null` when the visitor is in the space
+view and has not opened one):
 
 ```json
 {
@@ -353,31 +339,59 @@ Request:
 }
 ```
 
-Response: Server-Sent Events.
+Response: Server-Sent Events. Actions are the frontend's command objects
+(`frontend/src/actions/commands.ts`), sent unchanged:
 
 ```
 event: text    data: {"delta": "Not yet – "}
-event: action  data: {"type": "show_step", "step_id": "costs"}
-event: action  data: {"type": "highlight_anchor", "anchor_id": "cost-summary"}
+event: action  data: {"type": "startTour", "id": "invoice-ai", "stepId": "costs"}
+event: action  data: {"type": "highlightAnchor", "anchorId": "cost-summary"}
 event: done    data: {}
 event: error   data: {"message": "..."}
 ```
 
+| Command | Fields | Checked against |
+|---|---|---|
+| `highlight` | `ids: string[]` (empty clears) | project ids |
+| `filter` | `topic: string \| null` | topics of the projects (case-insensitive, sent in stored spelling) |
+| `openDetail` | `id` | project ids |
+| `closeDetail` | – | – |
+| `startTour` | `id`, `stepId?` | project id; step of that project |
+| `endTour` | – | – |
+| `showStep` | `stepId` | steps of the active project |
+| `highlightAnchor` | `anchorId` | anchors of the active project |
+| `showDiagram` | `id?`, `index` | diagrams of that project (default: active project) |
+| `closeDiagram` | – | – |
+
+The active project is `prototype_id`, and changes when the agent sends `openDetail` or
+`startTour`. Commands with unknown types, extra fields or unknown ids are dropped and logged.
+
 Split of work:
 
-- **Ben**: route, SSE streaming, loading bundle + memory, rejecting actions with unknown IDs.
-- **Alex**: `run_agent(bundle, messages, demo_state, memory)`, an async generator that yields
-  `TextDelta(delta)` and `Action(type, step_id | anchor_id)`; plus updating the memory summary.
-- **Sunny**: reads the stream, renders text, executes actions only if their IDs are in the manifest.
+- **Ben**: route, SSE streaming, loading catalog, bundle and memory, dropping commands with unknown
+  ids (`showroom/chat.py: CommandGuard`), rate limits.
+- **Alex**: the agent (see below); plus updating the memory summary.
+- **Sunny**: reads the stream, renders text, runs each `action` through `guardCommand` and applies it.
 
-Status: the route is built (`backend/src/showroom/api/chat.py`). The contract types live in
-`backend/src/showroom/chat.py`: the agent yields `TextDelta(delta)` and
-`Action("show_step", step_id=...)` / `Action("highlight_anchor", anchor_id=...)`, and gets
-`(bundle: ContextBundle, messages: list[ChatMessage], demo_state: dict, memory: Memory | None)`.
-The agent is chosen with the `AGENT` env var (`<module>:<function>`, like `HARVESTER`). Until
-Alex sets it, `showroom.chat:fallback_agent` answers without AI: it walks the tour and lists the
-limits, so the frontend can already connect. The backend drops actions with unknown ids and
-limits chat requests per IP (`CHAT_PER_HOUR`, default 60) and in total (`CHAT_PER_HOUR_TOTAL`).
+The agent is an async generator, chosen with the `AGENT` env var (`<module>:<function>`, like
+`HARVESTER`):
+
+```python
+async def run_agent(messages, catalog, bundle, demo_state, memory):
+    yield TextDelta("Here are the finance projects. ")
+    yield {"type": "filter", "topic": "Finance"}
+```
+
+- `messages: list[ChatMessage]`, oldest first.
+- `catalog: list[CatalogEntry]`: every published project (`id`, `name`, `one_liner`, `topic`).
+- `bundle: ContextBundle | None`: the open project, `None` in the space view.
+- `demo_state: dict`, `memory: Memory | None` (only with a visitor and consent).
+
+It yields `TextDelta(delta)` and commands as dicts or the `Command` models in `showroom/chat.py`.
+Until Alex sets `AGENT`, `showroom.chat:fallback_agent` answers without AI: in the space view it
+filters by a named topic or opens a named project; in a project it walks the tour and lists the
+limits. Chat requests are limited per IP (`CHAT_PER_HOUR`, default 60) and in total
+(`CHAT_PER_HOUR_TOTAL`).
 
 
 ## 9. Repository layout

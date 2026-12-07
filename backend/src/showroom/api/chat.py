@@ -11,9 +11,9 @@ from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from .. import store
-from ..chat import Action, Agent, TextDelta, check_action, load_agent
+from ..chat import Agent, CatalogEntry, CommandGuard, TextDelta, load_agent
 from ..db import Connection
-from ..models import ChatRequest, ContextBundle, Memory
+from ..models import ChatRequest
 from .deps import ConnDep, SettingsDep
 from .submissions import client_ip
 
@@ -32,39 +32,46 @@ def get_agent(request: Request, spec: str) -> Agent:
     responses={200: {"content": {"text/event-stream": {}}}},
 )
 def chat(body: ChatRequest, request: Request, conn: ConnDep, settings: SettingsDep):
-    """Ask the agent about one prototype. The answer streams as Server-Sent Events:
+    """Ask the agent, about the open project or the whole showroom. Server-Sent Events:
 
-    `event: text` `{"delta": "..."}`, `event: action` `{"type": "show_step", "step_id": "..."}` or
-    `{"type": "highlight_anchor", "anchor_id": "..."}`, then `event: done` or `event: error`.
-    Actions with ids that are not in the manifest are dropped.
+    `event: text` `{"delta": "..."}`, `event: action` with a frontend command such as
+    `{"type": "startTour", "id": "invoice-ai", "stepId": "costs"}`, then `event: done` or
+    `event: error`. Commands with unknown project, topic, step, anchor or diagram ids are dropped.
     """
-    bundle = store.get_context(conn, body.prototype_id)
-    if not bundle:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "prototype not found")
+    bundle = None
+    if body.prototype_id:
+        bundle = store.get_context(conn, body.prototype_id)
+        if not bundle:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "prototype not found")
     _check_rate(conn, client_ip(request, settings.trust_proxy_headers), settings)
+    manifests = {m.id: m for m in store.list_manifests(conn)}
+    catalog = [
+        CatalogEntry(id=m.id, name=m.name, one_liner=m.one_liner, topic=m.topic)
+        for m in manifests.values()
+    ]
+    guard = CommandGuard(catalog, manifests, store.diagram_counts(conn), body.prototype_id)
     memory = store.get_memory(conn, body.visitor_id) if body.visitor_id else None
     agent = get_agent(request, settings.agent)
     # All database work is done here: the stream below must not use the connection.
+    stream = _stream(agent(body.messages, catalog, bundle, body.demo_state, memory), guard)
     return StreamingResponse(
-        _stream(agent, bundle, body, memory),
+        stream,
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
-async def _stream(
-    agent: Agent, bundle: ContextBundle, body: ChatRequest, memory: Memory | None
-) -> AsyncIterator[str]:
+async def _stream(events: AsyncIterator, guard: CommandGuard) -> AsyncIterator[str]:
     try:
-        async for event in agent(bundle, body.messages, body.demo_state, memory):
+        async for event in events:
             if isinstance(event, TextDelta):
                 yield _sse("text", {"delta": event.delta})
-            elif isinstance(event, Action):
-                payload = check_action(event, bundle.manifest)
-                if payload:
-                    yield _sse("action", payload)
-                else:
-                    log.warning("dropped action with unknown id: %s", event)
+                continue
+            command = guard.check(event)
+            if command:
+                yield _sse("action", command)
+            else:
+                log.warning("dropped command with unknown ids: %s", event)
         yield _sse("done", {})
     except Exception:
         log.exception("agent failed")

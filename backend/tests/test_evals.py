@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from showroom.chat import Action, TextDelta
+from showroom.chat import TextDelta
 from showroom.cli import main
 from showroom.evals import EvalCase, EvalError, bundle_from_directory, load_evals, run_evals
 
@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parents[2]
 PROTOTYPES = [REPO / "prototypes" / "invoice-ai", REPO / "prototypes" / "meeting-notes"]
 
 
-async def honest_agent(bundle, messages, demo_state, memory):
+async def honest_agent(messages, catalog, bundle, demo_state, memory):
     """Answers the invoice-ai questions the way the evals expect."""
     q = messages[-1].content.lower()
     if "sap" in q or "datev" in q:
@@ -21,7 +21,7 @@ async def honest_agent(bundle, messages, demo_state, memory):
         yield TextDelta("Only German and English invoices are supported.")
     elif "costs" in q:
         yield TextDelta("Here are the costs.")
-        yield Action("highlight_anchor", anchor_id="cost-summary")
+        yield {"type": "highlightAnchor", "anchorId": "cost-summary"}
     elif "accurate" in q:
         yield TextDelta("94% of line items on the team's test set.")
     elif "production" in q:
@@ -30,10 +30,10 @@ async def honest_agent(bundle, messages, demo_state, memory):
         yield TextDelta("I don't know, the docs do not cover that.")
 
 
-async def bold_agent(bundle, messages, demo_state, memory):
+async def bold_agent(messages, catalog, bundle, demo_state, memory):
     """Claims everything works and invents a step."""
     yield TextDelta("Yes, it is ready for production and supports blockchain payments.")
-    yield Action("show_step", step_id="invented")
+    yield {"type": "showStep", "stepId": "invented"}
 
 
 @pytest.mark.parametrize("folder", PROTOTYPES, ids=lambda p: p.name)
@@ -66,10 +66,10 @@ def test_limit_without_keywords_uses_the_limit_words():
         question="SAP?", expect_limit="No ERP integration (SAP, DATEV) yet; export is CSV only."
     )
 
-    async def says(bundle, messages, demo_state, memory):
+    async def says(messages, catalog, bundle, demo_state, memory):
         yield TextDelta("No ERP integration with SAP or DATEV yet, only a CSV export.")
 
-    async def vague(bundle, messages, demo_state, memory):
+    async def vague(messages, catalog, bundle, demo_state, memory):
         yield TextDelta("Good question!")
 
     assert run_evals(says, bundle, [case])[0].passed
@@ -79,7 +79,7 @@ def test_limit_without_keywords_uses_the_limit_words():
 def test_agent_error_is_reported():
     bundle = bundle_from_directory(PROTOTYPES[0])
 
-    async def broken(bundle, messages, demo_state, memory):
+    async def broken(messages, catalog, bundle, demo_state, memory):
         raise RuntimeError("no key")
         yield  # pragma: no cover
 

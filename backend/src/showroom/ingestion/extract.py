@@ -45,7 +45,10 @@ def extract_from_directory(repo_dir: Path) -> ExtractedPrototype:
             diagrams = diagrams[:MAX_DIAGRAMS_TOTAL]
             break
 
-    assets = [(s.image, repo_dir / s.image) for s in manifest.steps if s.image]
+    images = [s.image for s in manifest.steps if s.image]
+    if manifest.preview:
+        images.append(manifest.preview)
+    assets = [(path, repo_dir / path) for path in images]
     too_large = [rel for rel, path in assets if path.stat().st_size > MAX_ASSET_BYTES]
     if too_large:
         raise ManifestError([f"image larger than 4 MB: {rel}" for rel in too_large])

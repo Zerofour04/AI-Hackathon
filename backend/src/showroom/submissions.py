@@ -188,11 +188,14 @@ def validate_draft(manifest: dict, asset_paths: list[str]) -> list[str]:
     except ValidationError as exc:
         return [format_validation_error(e) for e in exc.errors()]
     available = set(asset_paths)
-    return [
+    problems = [
         f"steps.{step.id}.image: image not found in the repository: {step.image}"
         for step in parsed.steps
         if step.image and step.image not in available
     ]
+    if parsed.preview and parsed.preview not in available:
+        problems.append(f"preview: image not found in the repository: {parsed.preview}")
+    return problems
 
 
 def _run_harvester(

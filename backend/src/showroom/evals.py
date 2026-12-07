@@ -13,7 +13,7 @@ Each prototype may have an `evals.yaml` next to its `showroom.yaml`, a list of c
 
 Checks are plain text matching, not an LLM judge, so they work in English and German only as
 far as the keywords do: give `keywords` in both languages. `run_evals` uses the same agent
-interface as POST /api/chat (showroom/chat.py) and drops actions with unknown ids the same way.
+interface as POST /api/chat (showroom/chat.py) and drops commands with unknown ids the same way.
 """
 
 import asyncio
@@ -26,7 +26,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError, model_validator
 
-from .chat import Action, Agent, TextDelta, check_action
+from .chat import Agent, CatalogEntry, CommandGuard, TextDelta
 from .ingestion.extract import extract_from_directory
 from .manifest.loader import format_validation_error
 from .manifest.schema import Manifest
@@ -62,10 +62,21 @@ class ExpectAction(BaseModel):
             raise ValueError("give exactly one of show_step or highlight_anchor")
         return self
 
-    def payload(self) -> dict:
+    def matches(self, command: dict) -> bool:
+        """showStep, or startTour of the open project, with this step; or highlightAnchor."""
         if self.show_step:
-            return {"type": "show_step", "step_id": self.show_step}
-        return {"type": "highlight_anchor", "anchor_id": self.highlight_anchor}
+            return command.get("stepId") == self.show_step and command["type"] in (
+                "showStep",
+                "startTour",
+            )
+        return command == {"type": "highlightAnchor", "anchorId": self.highlight_anchor}
+
+    def __str__(self) -> str:
+        return (
+            f"show_step {self.show_step}"
+            if self.show_step
+            else f"highlight_anchor {self.highlight_anchor}"
+        )
 
 
 class EvalCase(BaseModel):
@@ -161,8 +172,10 @@ def check(case: EvalCase, answer: str, actions: list[dict]) -> list[str]:
         found = sum(w.casefold() in text for w in words)
         if found < math.ceil(len(words) / 2):
             problems.append(f"limit not stated: '{case.expect_limit}'")
-    if case.expect_action and not any(a.payload() in actions for a in case.expect_action):
-        wanted = [a.payload() for a in case.expect_action]
+    if case.expect_action and not any(
+        a.matches(command) for a in case.expect_action for command in actions
+    ):
+        wanted = [str(a) for a in case.expect_action]
         problems.append(f"expected one of the actions {wanted}, got {actions}")
     if case.expect_unknown and not any(p in text for p in UNKNOWN_PHRASES):
         problems.append("does not admit that the docs do not cover this")
@@ -173,17 +186,23 @@ def check(case: EvalCase, answer: str, actions: list[dict]) -> list[str]:
 
 
 async def run_case(agent: Agent, bundle: ContextBundle, case: EvalCase) -> CaseResult:
+    """Ask one question about the open prototype, as /api/chat would."""
     result = CaseResult(case)
+    manifest = bundle.manifest
+    catalog = [CatalogEntry(id=manifest.id, name=manifest.name, one_liner=manifest.one_liner,
+                            topic=manifest.topic)]  # fmt: skip
+    guard = CommandGuard(catalog, {manifest.id: manifest}, {manifest.id: len(bundle.diagrams)},
+                         manifest.id)  # fmt: skip
     messages = [ChatMessage(role="user", content=case.question)]
     parts = []
     try:
-        async for event in agent(bundle, messages, case.demo_state, None):
+        async for event in agent(messages, catalog, bundle, case.demo_state, None):
             if isinstance(event, TextDelta):
                 parts.append(event.delta)
-            elif isinstance(event, Action):
-                payload = check_action(event, bundle.manifest)
-                if payload:
-                    result.actions.append(payload)
+            else:
+                command = guard.check(event)
+                if command:
+                    result.actions.append(command)
     except Exception as exc:  # report and go on with the next case
         result.problems.append(f"agent error: {type(exc).__name__}: {exc}")
         return result

@@ -11,7 +11,6 @@ from showroom.config import REPO_ROOT, Settings
 BACKENDS = ["sqlite"] + (["postgres"] if os.environ.get("TEST_DATABASE_URL") else [])
 TABLES = ", ".join(
     [
-        "agent_commands",
         "chat_requests",
         "demos",
         "submission_assets",

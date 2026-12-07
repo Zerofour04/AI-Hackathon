@@ -1,13 +1,12 @@
-"""Project cards and agent commands for the showroom frontend."""
+"""Project cards for the showroom frontend."""
 
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
 from .. import store
-from ..commands import CommandError, issue_command, valid_session_id
-from ..models import AgentCommand, NewCommand, Project
-from .deps import AdminDep, ConnDep
+from ..models import Project
+from .deps import ConnDep
 
 router = APIRouter(tags=["projects"])
 
@@ -34,38 +33,3 @@ def get_project(project_id: str, conn: ConnDep):
 def list_topics(conn: ConnDep):
     """All topics of published projects, e.g. for filter buttons."""
     return store.list_topics(conn)
-
-
-@router.get("/sessions/{session_id}/commands", response_model=list[AgentCommand], tags=["commands"])
-def poll_commands(
-    session_id: str,
-    conn: ConnDep,
-    after: Annotated[int, Query(ge=0, description="Last command id already handled")] = 0,
-):
-    """New agent commands for this visitor session, oldest first.
-
-    Poll e.g. every second with the last seen id. Types and payloads:
-    `highlight {ids}`, `filter {topic | null}`, `openDetail {id}`, `startTour {id}`.
-    """
-    if not valid_session_id(session_id):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "session_id must be a UUID")
-    return store.list_commands(conn, session_id, after)
-
-
-@router.post(
-    "/sessions/{session_id}/commands",
-    response_model=AgentCommand,
-    status_code=status.HTTP_201_CREATED,
-    tags=["commands"],
-    dependencies=[AdminDep],
-)
-def create_command(session_id: str, body: NewCommand, conn: ConnDep):
-    """Issue a command to a session. Requires X-Admin-Token.
-
-    For testing and external agents; the agent inside the backend calls
-    `showroom.commands.issue_command` directly.
-    """
-    try:
-        return issue_command(conn, session_id, body)
-    except CommandError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

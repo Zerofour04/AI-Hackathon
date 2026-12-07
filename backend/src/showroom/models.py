@@ -7,7 +7,7 @@ Changes here must be agreed with the agent and frontend owners.
 import mimetypes
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -112,7 +112,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    prototype_id: str
+    prototype_id: str | None = Field(default=None, description="The open project, if any")
     visitor_id: str | None = Field(default=None, description="Only after the visitor's consent")
     messages: list[ChatMessage] = Field(min_length=1, max_length=40)
     demo_state: dict = Field(default={}, description='e.g. {"current_step": "review"}')
@@ -200,6 +200,7 @@ class Project(BaseModel):
     learnings: list[str]
     links: list[Link]
     contacts: list[Contact]
+    preview_url: str | None = None
 
     @classmethod
     def from_manifest(cls, m: Manifest) -> "Project":
@@ -214,53 +215,5 @@ class Project(BaseModel):
             learnings=m.learnings,
             links=m.links,
             contacts=contacts,
+            preview_url=f"/api/assets/{m.id}/{m.preview}" if m.preview else None,
         )
-
-
-# --- Agent commands (agent controls the visitor's showroom UI) ----------------
-
-
-class HighlightPayload(BaseModel):
-    ids: list[str] = Field(min_length=1, max_length=20)
-
-
-class FilterPayload(BaseModel):
-    topic: str | None = Field(description="null clears the filter")
-
-
-class ProjectPayload(BaseModel):
-    id: str
-
-
-class HighlightCommand(BaseModel):
-    type: Literal["highlight"]
-    payload: HighlightPayload
-
-
-class FilterCommand(BaseModel):
-    type: Literal["filter"]
-    payload: FilterPayload
-
-
-class OpenDetailCommand(BaseModel):
-    type: Literal["openDetail"]
-    payload: ProjectPayload
-
-
-class StartTourCommand(BaseModel):
-    type: Literal["startTour"]
-    payload: ProjectPayload
-
-
-NewCommand = Annotated[
-    HighlightCommand | FilterCommand | OpenDetailCommand | StartTourCommand,
-    Field(discriminator="type"),
-]
-
-
-class AgentCommand(BaseModel):
-    id: int = Field(description="Increasing; pass the last seen id as ?after= when polling.")
-    session_id: str
-    type: Literal["highlight", "filter", "openDetail", "startTour"]
-    payload: dict
-    created_at: datetime

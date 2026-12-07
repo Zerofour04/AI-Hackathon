@@ -112,6 +112,8 @@ class Manifest(_Strict):
     learnings: list[str] = Field(default=[], max_length=10)
     links: list[Link] = Field(default=[], max_length=10)
     contacts: list[Contact] = Field(default=[], max_length=10)
+    # Optional preview image (e.g. an animated GIF), served at /api/assets/{id}/{preview}.
+    preview: ImagePath | None = None
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "Manifest":
@@ -142,6 +144,8 @@ class Manifest(_Strict):
         if self.docs.faq:
             files.append(self.docs.faq)
         files += [s.image for s in self.steps if s.image]
+        if self.preview:
+            files.append(self.preview)
         return files
 
 

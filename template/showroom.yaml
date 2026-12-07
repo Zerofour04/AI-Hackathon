@@ -63,3 +63,5 @@ contacts:
   - name: Your Name
     role: Developer
     email: you@example.org
+# Optional preview image for the project card, e.g. an animated GIF in your repo.
+# preview: assets/preview.gif
