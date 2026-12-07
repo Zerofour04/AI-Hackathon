@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Showroom Mockup-Video</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE product launch film, calm and exact
+   IDEA a 46-second screen film: one browser window, a cursor, a story from GitHub link to guided visitor
+   PICTURE the 16:9 stage itself, scenes driven by one seekable timeline
+   COLOUR ink #06222e stage, ice #dff1f7 surfaces, hot pink #ff2e7e for every action
+   TYPE Space Grotesk for titles, Inter for UI
+   LAYOUT title and one line on top, stage full width, transport and chapters below; same order on phones */
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--mute:light-dark(#3d5d69,#9cc3d0);--panel:light-dark(#ffffff,#0d3140);--line:light-dark(#b9d9e4,#1d4757);--pink:#ff2e7e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1320px;margin:0 auto}
+h1{font:700 clamp(30px,4.4vw,48px)/1.05 "Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lede{margin:0 0 22px;max-width:68ch;color:var(--mute)}
+.frame{position:relative;width:100%;aspect-ratio:16/9;background:#06222e;border-radius:14px;overflow:hidden}
+.frame:fullscreen{border-radius:0;aspect-ratio:auto;width:100vw;height:100vh}
+.stage{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;overflow:hidden;color:#06222e;font-family:Inter,system-ui,sans-serif;
+ background:radial-gradient(900px 500px at 85% -10%,rgba(255,46,126,.22),transparent 60%),repeating-linear-gradient(0deg,rgba(223,241,247,.035) 0 1px,transparent 1px 48px),repeating-linear-gradient(90deg,rgba(223,241,247,.035) 0 1px,transparent 1px 48px),#06222e}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
+.ctl select{height:44px;max-width:220px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:500 15px Inter,sans-serif}
+#voice.on{border-color:var(--pink);box-shadow:inset 0 -3px 0 var(--pink)}
+.ctl button,.chap button{height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.ctl button:hover,.chap button:hover{border-color:var(--pink)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+#play{background:var(--pink);border-color:var(--pink);color:#fff;min-width:110px}
+#scrub{flex:1 1 220px;accent-color:var(--pink);height:44px}
+#time{font:500 15px Inter;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--mute)}
+.chap{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chap button{height:40px;font-weight:500;font-size:14px}
+.chap button.on{border-color:var(--pink);box-shadow:inset 0 -3px 0 var(--pink)}
+.note{font-size:14px;color:var(--mute);margin:16px 0 0;max-width:80ch}
+/* stage parts */
+.sc{position:absolute;inset:0;opacity:0;transition:opacity .45s}
+.sc.in{opacity:1}
+.pop{opacity:0;transform:translateY(10px);transition:opacity .4s,transform .4s}
+.pop.in{opacity:1;transform:none}
+.win{position:absolute;left:80px;top:44px;width:1120px;height:566px;background:#fff;border-radius:14px;box-shadow:0 40px 80px -30px rgba(0,0,0,.7);overflow:hidden}
+.chrome{height:44px;background:#eef6f9;border-bottom:1px solid #d3e6ee;display:flex;align-items:center;padding:0 16px}
+.chrome i{width:11px;height:11px;border-radius:50%;background:#c4d8df;margin-right:7px}
+.url{margin-left:14px;flex:1;height:28px;border:1px solid #d3e6ee;background:#fff;border-radius:8px;display:flex;align-items:center;padding:0 12px;font:13px Inter;color:#41606c;position:relative}
+.url b{font-weight:500;color:#06222e}
+.swap .b,.swap.in .a{display:none}.swap.in .b{display:inline}
+.nav{height:58px;display:flex;align-items:center;gap:26px;padding:0 32px;border-bottom:1px solid #e3eff4;font:500 15px Inter;color:#41606c}
+.logo{display:flex;align-items:center;gap:10px;font:700 19px "Space Grotesk",sans-serif;color:#06222e;margin-right:auto}
+.logo svg{width:28px;height:28px}
+.nav .on{color:#06222e;box-shadow:inset 0 -2px 0 #ff2e7e;padding:18px 0}
+.cap{position:absolute;left:0;right:0;bottom:26px;text-align:center;pointer-events:none}
+.cap span{display:inline-block;background:rgba(6,34,46,.9);color:#fff;font:500 22px Inter;padding:8px 18px;border-radius:10px;opacity:0;transition:opacity .3s}
+.cap span.in{opacity:1}
+.typing::after{content:"";display:inline-block;width:2px;height:1.05em;background:currentColor;margin-left:2px;vertical-align:-3px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.toast{position:absolute;left:50%;bottom:30px;transform:translate(-50%,12px);background:#06222e;color:#fff;font:500 15px Inter;padding:10px 18px;border-radius:10px;opacity:0;transition:.35s}
+.toast.in{opacity:1;transform:translate(-50%,0)}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:48px;padding:0 26px;border-radius:10px;background:#ff2e7e;color:#fff;font:600 16px Inter}
+/* s1, s7 */
+.hero{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;color:#fff;gap:18px}
+.hero h2{font:700 104px/1 "Space Grotesk",sans-serif;letter-spacing:-.03em;margin:0}
+.hero p{font:400 30px/1.3 Inter;color:#dff1f7;margin:0}
+.hero small{font:500 18px Inter;color:#9cc3d0}
+.hero .pill{font:600 22px Inter;background:#ff2e7e;color:#fff;padding:12px 24px;border-radius:999px}
+/* s2 github */
+.gh{display:grid;grid-template-columns:270px 1fr;gap:44px;padding:34px 44px}
+.av{width:230px;height:230px;border-radius:50%;background:conic-gradient(from 200deg,#ff2e7e,#06222e,#3aa6c4,#ff2e7e);display:grid;place-items:center;color:#fff;font:700 64px "Space Grotesk"}
+.gh h3{font:600 24px/1.2 Inter;margin:18px 0 2px}
+.gh .login{font:400 19px Inter;color:#5d7a85;margin:0 0 12px}
+.gh .bio{font:15px/1.5 Inter;color:#2d4a55;margin:0}
+.tabs{display:flex;gap:26px;font:500 15px Inter;color:#41606c;border-bottom:1px solid #e3eff4;padding-bottom:10px;margin-bottom:22px}
+.tabs .on{color:#06222e;box-shadow:0 12px 0 -10px #ff2e7e}
+.tabs em{font-style:normal;background:#e8f2f6;border-radius:99px;padding:1px 8px;margin-left:6px;font-size:13px}
+.gh h4{font:600 16px Inter;margin:0 0 12px}
+.repos{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.repo{border:1px solid #d3e6ee;border-radius:10px;padding:16px 18px;height:124px;display:flex;flex-direction:column;transition:box-shadow .25s,border-color .25s}
+.repo.in{border-color:#ff2e7e;box-shadow:0 0 0 3px rgba(255,46,126,.25)}
+.repo b{font:600 16px Inter;color:#0b5fa8}
+.repo p{font:14px/1.4 Inter;color:#41606c;margin:6px 0 auto}
+.repo small{font:13px Inter;color:#5d7a85;display:flex;gap:16px;align-items:center}
+.lang{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+/* s3-s5 */
+.card{position:absolute;left:50%;top:96px;transform:translateX(-50%);width:680px;background:#fff;border:1px solid #d3e6ee;border-radius:14px;padding:30px 34px}
+.card h2{font:700 32px/1.1 "Space Grotesk",sans-serif;letter-spacing:-.02em;margin:0 0 8px}
+.card>p{font:16px/1.5 Inter;color:#41606c;margin:0 0 22px}
+.field{height:52px;border:2px solid #d3e6ee;border-radius:10px;display:flex;align-items:center;padding:0 16px;font:17px Inter;color:#06222e;margin-bottom:16px}
+.field.in{border-color:#ff2e7e}
+.chk{list-style:none;margin:0 0 22px;padding:0;display:grid;gap:12px}
+.chk li{display:flex;align-items:center;gap:12px;font:17px Inter;color:#06222e}
+.chk li::before{content:"";width:24px;height:24px;border-radius:50%;background:#ff2e7e url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100% no-repeat;flex:none}
+.track{height:10px;border-radius:99px;background:#e3eff4;overflow:hidden}
+.track i{display:block;height:100%;width:0;background:#ff2e7e}
+.draft{width:880px;top:84px;padding:26px 32px}
+.badge{display:inline-block;font:600 13px Inter;background:#fff0f6;color:#c2105a;border-radius:99px;padding:3px 10px;vertical-align:6px;margin-left:10px}
+.fgrid{display:grid;grid-template-columns:150px 1fr;gap:10px 18px;margin:18px 0 20px;font:16px/1.45 Inter}
+.fgrid dt{color:#5d7a85;font-weight:500}
+.fgrid dd{margin:0;color:#06222e}
+.fgrid .pop{transform:none;transition:opacity .4s}
+.tag{display:inline-block;font:600 13px Inter;background:#e3f3f8;color:#0d4a5e;border-radius:6px;padding:2px 9px}
+.foot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #e3eff4;padding-top:18px;font:15px Inter;color:#41606c}
+/* s6 showroom */
+.room{display:grid;grid-template-columns:1fr 352px;height:464px}
+.left{padding:22px 28px;position:relative}
+.chips{display:flex;gap:10px;margin-bottom:18px}
+.chips span{font:500 14px Inter;border:1px solid #d3e6ee;border-radius:99px;padding:6px 14px;color:#41606c;transition:.3s}
+.chips .first,.chips span.in{background:#06222e;color:#fff;border-color:#06222e}
+#s6 .chips.in .first{background:none;color:#41606c;border-color:#d3e6ee}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.pc{border:1px solid #d3e6ee;border-radius:12px;padding:18px;height:250px;display:flex;flex-direction:column;gap:8px;transition:opacity .45s,box-shadow .45s,border-color .45s}
+.pc h5{font:700 21px/1.15 "Space Grotesk",sans-serif;margin:4px 0 0}
+.pc p{font:14px/1.45 Inter;color:#41606c;margin:0}
+.pc small{margin-top:auto;font:13px Inter;color:#5d7a85}
+.grid.in .pc:not(#c-sr){opacity:.16}
+.grid.in #c-sr{border-color:#ff2e7e;box-shadow:0 0 0 4px rgba(255,46,126,.22)}
+.detail{position:absolute;top:22px;right:28px;bottom:22px;width:470px;background:#fff;border:1px solid #d3e6ee;border-radius:14px;box-shadow:0 24px 50px -24px rgba(6,34,46,.45);padding:22px 24px;opacity:0;transform:translateX(30px);transition:.45s}
+.detail.in{opacity:1;transform:none}
+.detail h5{font:700 26px/1.1 "Space Grotesk",sans-serif;margin:6px 0 4px}
+.detail h6{font:600 14px Inter;color:#5d7a85;margin:16px 0 6px}
+.detail ul{margin:0;padding-left:18px;font:15px/1.45 Inter}
+.detail p{margin:0;font:15px/1.45 Inter}
+.chat{border-left:1px solid #e3eff4;background:#f6fbfd;display:flex;flex-direction:column}
+.chat header{padding:16px 20px;font:600 16px Inter;border-bottom:1px solid #e3eff4;display:flex;align-items:center;gap:10px}
+.chat header i{width:9px;height:9px;border-radius:50%;background:#1fb57a}
+.msgs{flex:1;padding:16px 18px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden}
+.msg{display:none;max-width:88%;font:15px/1.45 Inter;padding:10px 13px;border-radius:12px}
+.msg.in{display:block;animation:pop .35s ease-out}
+@keyframes pop{from{opacity:0;transform:translateY(8px)}}
+.me{align-self:flex-end;background:#06222e;color:#fff;border-bottom-right-radius:4px}
+.ai{align-self:flex-start;background:#fff;border:1px solid #d3e6ee;border-bottom-left-radius:4px}
+.cmd{display:block;margin-top:7px;font:600 12px ui-monospace,Menlo,monospace;color:#c2105a}
+.ask{margin:0 18px 16px;height:44px;border:1px solid #d3e6ee;border-radius:10px;background:#fff;display:flex;align-items:center;padding:0 14px;color:#8aa6b0;font:15px Inter}
+/* cursor */
+#cur{position:absolute;left:0;top:0;width:26px;height:26px;pointer-events:none;opacity:0;transition:opacity .3s;z-index:9}
+#cur.in{opacity:1}
+#cur svg{width:26px;height:26px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));transition:transform .12s}
+#cur.down svg{transform:scale(.82)}
+#cur b{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border-radius:50%;border:3px solid #ff2e7e;opacity:0}
+#cur.down b{animation:ring .5s ease-out}
+@keyframes ring{from{opacity:1;transform:scale(.3)}to{opacity:0;transform:scale(1.5)}}
+@media(max-width:600px){.ctl button{padding:0 12px}#scrub{order:5;flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){.typing::after{animation:none}}
+</style>
+</head>
+<body>
+<main class="band">
+  <h1>AI Showroom in 46 Sekunden</h1>
+  <p class="lede">Ein Mockup-Video mit deinem GitHub-Profil Zerofour04: Link einreichen, die KI füllt den Datensatz, das Team veröffentlicht, der Agent führt Besucher. Zum Aufnehmen auf „Vollbild“ gehen und mit QuickTime oder Screen Studio aufzeichnen.</p>
+
+  <div class="frame" id="frame"><div class="stage" id="stage">
+
+    <section class="sc" id="s1"><div class="hero">
+      <svg class="pop" id="s1a" width="92" height="92" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#ff2e7e"/><path d="M9 22V10l7 5 7-5v12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>
+      <h2 class="pop" id="s1b">AI Showroom</h2>
+      <p class="pop" id="s1c">Jeder Prototyp erklärt sich selbst.</p>
+      <small class="pop" id="s1d">github.com/Zerofour04</small>
+    </div></section>
+
+    <section class="sc" id="s2"><div class="win">
+      <div class="chrome"><i></i><i></i><i></i><div class="url swap" id="gh-url"><span class="a">github.com/<b>Zerofour04</b></span><span class="b">github.com/<b>Zerofour04/AI-Hackathon</b></span></div></div>
+      <div class="gh">
+        <aside><div class="av">Z04</div><h3>Ben Ho // Zerofour // 04</h3><p class="login">Zerofour04</p><p class="bio">Developing projects · Creating digital masterpieces · Full-Stack</p></aside>
+        <section>
+          <div class="tabs"><span class="on">Overview</span><span>Repositories<em>57</em></span><span>Projects</span><span>Stars</span></div>
+          <h4>Repositories</h4>
+          <div class="repos">
+            <div class="repo" id="gh-card1"><b>AI-Hackathon</b><p>AI Showroom Agent, a hackathon project.</p><small><span><i class="lang" style="background:#3572a5"></i>Python</span><span>aktualisiert heute</span></small></div>
+            <div class="repo"><b>FiveM-ClothingPack</b><p>Clothing pack</p><small><span><i class="lang" style="background:#000080"></i>Lua</span><span>★ 61</span></small></div>
+            <div class="repo"><b>Fivem-BigCarPack</b><p>Realistic velocity FiveM Car Pack</p><small><span>★ 34</span></small></div>
+            <div class="repo"><b>FiveM-EmergencyCarPack</b><p>FiveM Emergency Cars Pack</p><small><span><i class="lang" style="background:#000080"></i>Lua</span><span>★ 33</span></small></div>
+          </div>
+        </section>
+      </div>
+      <div class="toast" id="gh-toast">Link kopiert</div>
+    </div></section>
+
+    <section class="sc" id="s3"><div class="win">
+      <div class="chrome"><i></i><i></i><i></i><div class="url">ai-hackathon-ashy-five.vercel.app/<b>einreichen</b></div></div>
+      <div class="nav"><span class="logo"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#ff2e7e"/><path d="M9 22V10l7 5 7-5v12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>AI Showroom</span><span>Projekte</span><span class="on">Einreichen</span></div>
+      <div class="card">
+        <h2>Prototyp einreichen</h2>
+        <p>GitHub-Link einfügen. Die KI erstellt einen Entwurf, ihr prüft ihn vor dem Veröffentlichen.</p>
+        <div class="field" id="sub-field"><span id="sub-input"></span></div>
+        <span class="btn swap" id="sub-btn"><span class="a">Einreichen</span><span class="b">Wird analysiert …</span></span>
+      </div>
+    </div></section>
+
+    <section class="sc" id="s4"><div class="win">
+      <div class="chrome"><i></i><i></i><i></i><div class="url">ai-hackathon-ashy-five.vercel.app/<b>einreichen</b></div></div>
+      <div class="nav"><span class="logo"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#ff2e7e"/><path d="M9 22V10l7 5 7-5v12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>AI Showroom</span><span>Projekte</span><span class="on">Einreichen</span></div>
+      <div class="card">
+        <h2>Die KI liest das Repository</h2>
+        <p>Zerofour04/AI-Hackathon · Branch main</p>
+        <ul class="chk">
+          <li class="pop" id="h1">Repository geladen, Commit d42fa04</li>
+          <li class="pop" id="h2">showroom.yaml gefunden und geprüft</li>
+          <li class="pop" id="h3">README.md und FAQ.md gelesen</li>
+          <li class="pop" id="h4">Architektur-Diagramm (Mermaid) erkannt</li>
+          <li class="pop" id="h5">Entwurf erstellt: Projektkarte, Tour, Grenzen</li>
+        </ul>
+        <div class="track"><i id="hbar"></i></div>
+      </div>
+    </div></section>
+
+    <section class="sc" id="s5"><div class="win">
+      <div class="chrome"><i></i><i></i><i></i><div class="url">ai-hackathon-ashy-five.vercel.app/<b>einreichen/entwurf</b></div></div>
+      <div class="card draft">
+        <h2>Entwurf prüfen<span class="badge">Entwurf</span></h2>
+        <dl class="fgrid">
+          <dt class="pop" id="f1">Titel</dt><dd class="pop" id="f1v">AI Showroom</dd>
+          <dt class="pop" id="f2">Topic</dt><dd class="pop" id="f2v"><span class="tag">Developer Tools</span></dd>
+          <dt class="pop" id="f3">Größe</dt><dd class="pop" id="f3v">3 Personen</dd>
+          <dt class="pop" id="f4">Ziel</dt><dd class="pop" id="f4v">Ein KI-Agent führt Besucher durch Hackathon-Prototypen und beantwortet Fragen ehrlich.</dd>
+          <dt class="pop" id="f5">Learnings</dt><dd class="pop" id="f5v">Ein festes Manifest macht Antworten überprüfbar. Ein Link reicht als Onboarding.</dd>
+          <dt class="pop" id="f6">Grenzen</dt><dd class="pop" id="f6v">Antwortet nur aus README, FAQ und Manifest.</dd>
+        </dl>
+        <div class="foot"><span>Kontakt: Zerofour04 · github.com/Zerofour04/AI-Hackathon</span><span class="btn" id="pub-btn">Veröffentlichen</span></div>
+      </div>
+      <div class="toast" id="pub-done">Veröffentlicht · jetzt im Showroom</div>
+    </div></section>
+
+    <section class="sc" id="s6"><div class="win">
+      <div class="chrome"><i></i><i></i><i></i><div class="url">ai-hackathon-ashy-five.vercel.app</div></div>
+      <div class="nav"><span class="logo"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#ff2e7e"/><path d="M9 22V10l7 5 7-5v12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></svg>AI Showroom</span><span class="on">Projekte</span><span>Einreichen</span></div>
+      <div class="room">
+        <div class="left">
+          <div class="chips" id="chips"><span class="first">Alle</span><span>Finance</span><span>Productivity</span><span id="chip-dev">Developer Tools</span></div>
+          <div class="grid" id="grid">
+            <article class="pc"><span class="tag">Finance</span><h5>Invoice AI</h5><p>Liest Positionen aus PDF-Rechnungen und markiert ungewöhnliche Beträge.</p><small>3 Personen · Team Ledger</small></article>
+            <article class="pc"><span class="tag">Productivity</span><h5>Meeting Notes</h5><p>Macht aus Meeting-Aufnahmen eine kurze Zusammenfassung mit To-dos.</p><small>2 Personen · Team Minutes</small></article>
+            <article class="pc" id="c-sr"><span class="tag">Developer Tools</span><h5>AI Showroom</h5><p>Ein KI-Agent führt Besucher durch Hackathon-Prototypen und beantwortet Fragen ehrlich.</p><small>3 Personen · Zerofour04</small></article>
+          </div>
+          <div class="detail" id="detail">
+            <span class="tag">Developer Tools</span><h5>AI Showroom</h5><p>3 Personen · Zerofour04</p>
+            <h6>Learnings</h6><ul><li>Ein festes Manifest macht Antworten überprüfbar.</li><li>Ein Link reicht als Onboarding für neue Teams.</li></ul>
+            <h6>Grenzen</h6><p>Antwortet nur aus README, FAQ und Manifest.</p>
+            <h6>Links</h6><p>github.com/Zerofour04/AI-Hackathon</p>
+          </div>
+        </div>
+        <aside class="chat">
+          <header><i></i>Showroom-Agent</header>
+          <div class="msgs">
+            <div class="msg ai in">Hallo! Ich zeige dir die Prototypen. Wonach suchst du?</div>
+            <div class="msg me" id="m1"><span class="tx"></span></div>
+            <div class="msg ai" id="m2">Ein Projekt passt: AI Showroom. Ich habe danach gefiltert.<span class="cmd">filter · Developer Tools</span></div>
+            <div class="msg me" id="m3"><span class="tx"></span></div>
+            <div class="msg ai" id="m4">Zwei Dinge: Ein festes Manifest macht Antworten überprüfbar, und ein Link reicht als Onboarding.<span class="cmd">openDetail · ai-showroom</span></div>
+            <div class="msg ai" id="m5">Zur Ehrlichkeit: Ich antworte nur aus README, FAQ und Manifest.</div>
+          </div>
+          <div class="ask">Frag den Agenten …</div>
+        </aside>
+      </div>
+    </div></section>
+
+    <section class="sc" id="s7"><div class="hero">
+      <h2 class="pop" id="s7a" style="font-size:76px">Ein GitHub-Link.</h2>
+      <p class="pop" id="s7b" style="font-size:40px;color:#fff">Der Agent erklärt den Rest.</p>
+      <span class="pill pop" id="s7c">ai-hackathon-ashy-five.vercel.app</span>
+      <small class="pop" id="s7d">github.com/Zerofour04/AI-Hackathon</small>
+    </div></section>
+
+    <div class="cap"><span id="cap"></span></div>
+    <div id="cur"><b></b><svg viewBox="0 0 24 24"><path d="M4 2l16 10.5-7 1.3 4 7.2-3 1.6-4-7.2L4 20z" fill="#fff" stroke="#06222e" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+  </div></div>
+
+  <div class="ctl">
+    <button id="play" type="button">Pause</button>
+    <button id="restart" type="button">Neu starten</button>
+    <input id="scrub" type="range" min="0" max="46" step="0.1" value="0" aria-label="Position im Video">
+    <span id="time">0:00 / 0:46</span>
+    <button id="full" type="button">Vollbild</button>
+    <button id="voice" type="button">Stimme an</button>
+    <select id="vsel" aria-label="Stimme wählen" hidden></select>
+  </div>
+  <div class="chap" id="chap"></div>
+  <p class="note">Name, Bio, Repo-Namen und Sterne stammen von deinem öffentlichen GitHub-Profil. Projekttexte, Chat und Learnings sind Beispielinhalte; die Leertaste startet und stoppt das Video. Die Stimme kommt aus der Sprachausgabe deines Browsers; auf dem Mac klingen die Stimmen mit „Premium“ oder „Erweitert“ im Namen am besten (Systemeinstellungen → Bedienungshilfen → Gesprochene Inhalte → Systemstimme verwalten).</p>
+</main>
+
+<script>
+{
+const D = 46;
+const $ = s => document.querySelector(s);
+const stage = $('#stage'), frame = $('#frame'), cur = $('#cur');
+
+// [selector, from, to]: element gets class "in" while from <= t < to
+const C = [
+  ['#s1',0,4.2],['#s1a',.3,99],['#s1b',.7,99],['#s1c',1.3,99],['#s1d',1.9,99],
+  ['#s2',4,10.2],['#gh-card1',7.2,99],['#gh-url',7.4,99],['#gh-toast',7.7,9.7],
+  ['#s3',10,15.2],['#sub-field',10.7,99],['#sub-btn',13.7,99],
+  ['#s4',15,21.2],['#h1',15.6,99],['#h2',16.6,99],['#h3',17.6,99],['#h4',18.6,99],['#h5',19.6,99],
+  ['#s5',21,27.2],['#f1',21.4,99],['#f1v',21.4,99],['#f2',21.8,99],['#f2v',21.8,99],['#f3',22.2,99],['#f3v',22.2,99],
+  ['#f4',22.6,99],['#f4v',22.6,99],['#f5',23,99],['#f5v',23,99],['#f6',23.4,99],['#f6v',23.4,99],['#pub-done',25.7,99],
+  ['#s6',27,40.2],['#m1',28,99],['#m2',30.4,99],['#chips',31,99],['#chip-dev',31,99],['#grid',31,99],
+  ['#m3',33,99],['#m4',35.4,99],['#detail',36.2,99],['#m5',38,99],
+  ['#s7',40,99],['#s7a',40.4,99],['#s7b',41.1,99],['#s7c',41.8,99],['#s7d',42.3,99]
+];
+// [selector, text, start, duration]
+const T = [
+  ['#sub-input','github.com/Zerofour04/AI-Hackathon',10.9,1.8],
+  ['#m1 .tx','Gibt es was zu Developer Tools?',28.2,1.3],
+  ['#m3 .tx','Was hat das Team gelernt?',33.2,1.1]
+];
+const CAP = [
+  [4.3,10,'Ein Team hat seinen Prototyp auf GitHub.'],
+  [10.3,15,'Es reicht den Link im Showroom ein. Kein Formular, keine Datei.'],
+  [15.3,21,'Die KI liest README, FAQ und Diagramme und füllt den Datensatz.'],
+  [21.3,27,'Das Team prüft den Entwurf und veröffentlicht.'],
+  [27.3,34,'Besucher fragen den Agenten. Er steuert den Showroom mit.'],
+  [34.2,40,'Er antwortet nur aus den Projektdaten und nennt seine Grenzen.']
+];
+// cursor keyframes [time, target]; "@x,y" is a stage point, otherwise an element's centre
+const K = [
+  [4.8,'@700,620'],[6.4,'@700,620'],[7.1,'#gh-card1'],[9.8,'#gh-card1'],
+  [10.5,'#sub-field'],[12.9,'#sub-field'],[13.6,'#sub-btn'],[15,'#sub-btn'],
+  [21.3,'@980,600'],[24.6,'@980,600'],[25.4,'#pub-btn'],[27,'#pub-btn']
+];
+const VIS = [[5,15],[21.4,27]];
+const CLICKS = [7.2,10.7,13.7,25.5];
+const CH = [['Intro',0],['GitHub',4],['Einreichen',10],['KI liest',15],['Entwurf',21],['Agent',27],['Abschluss',40]];
+
+const els = new Map();
+const el = s => { if (!els.has(s)) els.set(s, document.querySelector(s)); return els.get(s); };
+let k = 1;
+
+function fit() {
+  const W = frame.clientWidth, H = frame.clientHeight;
+  k = Math.min(W / 1280, H / 720);
+  stage.style.transform = `translate(${(W - 1280 * k) / 2}px,${(H - 720 * k) / 2}px) scale(${k})`;
+}
+const fitObs = new ResizeObserver(fit);
+fitObs.observe(frame);
+
+function point(target) {
+  if (target[0] === '@') { const [x, y] = target.slice(1).split(',').map(Number); return [x, y]; }
+  const r = el(target).getBoundingClientRect(), s = stage.getBoundingClientRect();
+  return [(r.left + r.width * .55 - s.left) / k, (r.top + r.height * .6 - s.top) / k];
+}
+const ease = u => u < .5 ? 2 * u * u : 1 - ((-2 * u + 2) ** 2) / 2;
+
+function cursorAt(t) {
+  let i = 0;
+  while (i < K.length - 1 && K[i + 1][0] <= t) i++;
+  if (t <= K[0][0] || i === K.length - 1) return point(K[i][1]);
+  const [t0, a] = K[i], [t1, b] = K[i + 1];
+  const pa = point(a), pb = point(b), u = ease(Math.min(1, (t - t0) / (t1 - t0)));
+  return [pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u];
+}
+
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const scrub = $('#scrub'), timeEl = $('#time'), capEl = $('#cap'), chapEl = $('#chap');
+chapEl.innerHTML = CH.map(([n, s]) => `<button type="button" data-t="${s}">${n}</button>`).join('');
+const chapBtns = [...chapEl.querySelectorAll('button')];
+
+function render(t) {
+  for (const [s, a, b] of C) el(s).classList.toggle('in', t >= a && t < b);
+  for (const [s, text, a, d] of T) {
+    const n = Math.max(0, Math.min(text.length, Math.round((t - a) / d * text.length)));
+    const e = el(s);
+    if (e.textContent !== text.slice(0, n)) e.textContent = text.slice(0, n);
+    e.classList.toggle('typing', t >= a - .4 && t < a + d + .6);
+  }
+  el('#hbar').style.width = Math.max(0, Math.min(100, (t - 15.2) / 5 * 100)) + '%';
+  const cap = CAP.find(([a, b]) => t >= a && t < b);
+  const capText = cap ? cap[2] : '';
+  if (capText && capEl.textContent !== capText) capEl.textContent = capText;
+  capEl.classList.toggle('in', !!cap);
+  const vis = VIS.some(([a, b]) => t >= a && t < b);
+  cur.classList.toggle('in', vis);
+  if (vis || cur.style.transform === '') {
+    const [x, y] = cursorAt(t);
+    cur.style.transform = `translate(${x - 5}px,${y - 3}px)`;
+  }
+  cur.classList.toggle('down', CLICKS.some(c => t >= c && t < c + .5));
+  if (!scrubbing) scrub.value = t.toFixed(1);
+  timeEl.textContent = `${fmt(t)} / ${fmt(D)}`;
+  let ci = 0;
+  CH.forEach(([, s], i) => { if (t >= s) ci = i; });
+  chapBtns.forEach((b, i) => b.classList.toggle('on', i === ci));
+}
+
+// narration: captions plus intro and outro lines
+const SAY = [[.8, 'AI Showroom. Jeder Prototyp erklärt sich selbst.'], ...CAP.map(([a, , x]) => [a, x]), [40.6, 'Ein GitHub-Link. Der Agent erklärt den Rest.']];
+const synth = window.speechSynthesis;
+const voiceBtn = $('#voice'), vsel = $('#vsel');
+let voices = [], voiceOn = false, said = -1;
+function loadVoices() {
+  if (!synth) return;
+  voices = synth.getVoices().filter(v => /^de/i.test(v.lang));
+  const keep = vsel.value;
+  vsel.replaceChildren(...voices.map((v, i) => { const o = document.createElement('option'); o.value = i; o.textContent = v.name; return o; }));
+  const best = voices.findIndex(v => /premium|enhanced|erweitert|neural|natural|google/i.test(v.name));
+  vsel.value = keep && voices[keep] ? keep : String(Math.max(0, best));
+  vsel.hidden = voices.length < 2;
+}
+function speak(text, volume = 1) {
+  if (!synth) return;
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'de-DE'; u.rate = 1.03; u.volume = volume;
+  const v = voices[+vsel.value];
+  if (v) u.voice = v;
+  synth.speak(u);
+}
+function resync() {
+  if (synth) synth.cancel();
+  said = SAY.reduce((n, [a], i) => (t >= a ? i : n), -1);
+}
+function narrate() {
+  if (!voiceOn || !playing || scrubbing) return;
+  const i = SAY.reduce((n, [a], j) => (t >= a ? j : n), -1);
+  if (i !== said) { said = i; if (i >= 0 && t - SAY[i][0] < .6) speak(SAY[i][1]); }
+}
+if (synth) { loadVoices(); synth.addEventListener?.('voiceschanged', loadVoices); }
+else { voiceBtn.disabled = true; voiceBtn.textContent = 'Keine Stimme im Browser'; }
+voiceBtn.addEventListener('click', () => {
+  voiceOn = !voiceOn;
+  voiceBtn.textContent = voiceOn ? 'Stimme aus' : 'Stimme an';
+  voiceBtn.classList.toggle('on', voiceOn);
+  resync();
+  if (voiceOn) speak(' ', 0);
+});
+vsel.addEventListener('change', resync);
+
+let t = 0, last = null, scrubbing = false;
+let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const playBtn = $('#play');
+const setPlaying = p => { playing = p; playBtn.textContent = p ? 'Pause' : 'Abspielen'; if (typeof resync === 'function') resync(); };
+setPlaying(playing);
+
+function tick(ts) {
+  if (playing && last !== null && !scrubbing) { t += Math.min(.1, (ts - last) / 1000); if (t >= D) { t = 0; resync(); } }
+  last = ts;
+  render(t);
+  narrate();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+playBtn.addEventListener('click', () => setPlaying(!playing));
+$('#restart').addEventListener('click', () => { t = 0; setPlaying(true); });
+scrub.addEventListener('input', () => { scrubbing = true; t = +scrub.value; });
+scrub.addEventListener('change', () => { scrubbing = false; resync(); });
+chapEl.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { t = +b.dataset.t; setPlaying(true); } });
+$('#full').addEventListener('click', () => {
+  const req = frame.requestFullscreen || frame.webkitRequestFullscreen;
+  if (req) Promise.resolve(req.call(frame)).catch(() => {});
+});
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && !e.target.closest('button,input')) { e.preventDefault(); setPlaying(!playing); }
+});
+}
+</script>
+</body>
+</html>
