@@ -1,6 +1,7 @@
 """Offline tests for the AI harvester: local repositories and a scripted model, no network."""
 
 import asyncio
+import functools
 import json
 import shutil
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
-from openai import APIConnectionError
+from openai import APIConnectionError, AsyncOpenAI
 
 from showroom.agent import harvest as harvest_module
 from showroom.agent.harvest import (
@@ -21,7 +22,7 @@ from showroom.agent.harvest import (
 )
 from showroom.agent.llm import ToolCall
 from showroom.config import REPO_ROOT
-from showroom.harvest import HarvestError
+from showroom.harvest import HarvestError, load_harvester
 from showroom.ingestion.extract import MAX_ASSET_BYTES
 from showroom.ingestion.github import GitHubError, RepoRef
 from showroom.manifest.schema import Manifest
@@ -189,6 +190,7 @@ def test_valid_showroom_yaml_is_kept_without_a_model_call(tmp_path, monkeypatch)
 
     result = harvest("https://github.com/acme/hack/tree/main/apps/meeting-notes")
 
+    assert load_harvester("showroom.agent.harvest:harvest") is harvest  # the HARVESTER value
     assert result.commit_sha == "abc123"
     assert result.manifest["id"] == "meeting-notes"
     assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
@@ -243,6 +245,38 @@ def test_missing_api_key_becomes_a_harvest_error(repo, monkeypatch):
         harvest_directory(repo, REF)
 
 
+def test_default_client_sends_a_strict_call_with_the_harvest_model(repo, monkeypatch):
+    """Over the real SDK: one request with OPENAI_HARVEST_MODEL and the derived strict schema."""
+    function_call = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": TOOL,
+        "arguments": json.dumps(draft()),
+        "status": "completed",
+    }
+    body = sse({"type": "response.completed", "response": {"id": "r1", "output": [function_call]}})
+    requests = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        """Record the request body and answer with the scripted stream."""
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    sdk = functools.partial(AsyncOpenAI, api_key="test-key", http_client=http)
+    monkeypatch.setattr(harvest_module, "AsyncOpenAI", sdk)
+    monkeypatch.setenv("OPENAI_HARVEST_MODEL", "test-model")
+
+    result = harvest_directory(repo, REF)
+
+    (request,) = requests
+    assert request["model"] == "test-model"
+    (tool,) = request["tools"]
+    assert (tool["name"], tool["strict"], tool["parameters"]) == (TOOL, True, draft_schema())
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
 def test_tool_schema_is_strict_and_derived_from_the_manifest():
     """The tool schema follows the Manifest and keeps only what strict tool calls accept."""
     schema = draft_schema()
@@ -281,6 +315,11 @@ def test_fetch_errors_become_readable_harvest_errors(monkeypatch, error, message
     monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(error=error))
     with pytest.raises(HarvestError, match=message):
         harvest("https://github.com/acme/x")
+
+
+def sse(*events: dict) -> bytes:
+    """Encode Responses API stream events as a server-sent event body."""
+    return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
 
 
 def _nodes(node: dict):
