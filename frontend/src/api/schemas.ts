@@ -43,6 +43,8 @@ export const ManifestSchema = z.object({
   anchors: z.array(AnchorSchema).default([]),
   steps: z.array(StepSchema),
   limits: z.array(z.string()),
+  /** Animated preview image: a path in the repo, served at /api/assets/{id}/{preview}. */
+  preview: z.string().nullish(),
 })
 
 export const SourceSchema = z.object({
