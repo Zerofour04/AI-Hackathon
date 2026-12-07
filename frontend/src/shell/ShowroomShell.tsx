@@ -3,7 +3,7 @@
  * tour of one project) in the middle, the guide chat on the right.
  * See docs/PROJECT.md §3.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useShowroom } from '../actions/useShowroom'
 import { ChatPanel } from '../chat/ChatPanel'
 import { TourView } from '../demo/TourView'
@@ -17,13 +17,27 @@ import { WelcomeDialog } from './WelcomeDialog'
 import { welcomeAlreadySeen } from './welcomeStorage'
 import { Header } from './Header'
 
+/** The QR code at the event links to /?add=1, which opens "Add a prototype" at once. */
+function openedToAdd(): boolean {
+  return new URLSearchParams(window.location.search).get('add') === '1'
+}
+
 export function ShowroomShell() {
   const { projects, topics, topicColor, loading, backendOnline } = useProjects()
   const { state, run, setSearch } = useShowroom(projects)
   const [chatCollapsed, setChatCollapsed] = useState(false)
-  const [submitOpen, setSubmitOpen] = useState(false)
+  const [submitOpen, setSubmitOpen] = useState(openedToAdd)
   const [submitted, setSubmitted] = useState<string[]>([])
-  const [welcomeOpen, setWelcomeOpen] = useState(() => !welcomeAlreadySeen())
+  // A visitor who came to add a prototype skips the welcome screen. It is not marked as seen, so it shows next time.
+  const [welcomeOpen, setWelcomeOpen] = useState(() => !openedToAdd() && !welcomeAlreadySeen())
+
+  // Drop add=1 from the address once the dialog is open, so that a reload does not open it again.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('add') !== '1') return
+    url.searchParams.delete('add')
+    history.replaceState(history.state, '', url)
+  }, [])
 
   const byId = (id: string | null) => projects.find((p) => p.manifest.id === id)
   const selected = byId(state.selectedId)

@@ -106,14 +106,14 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
 
   return (
     <div
-      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+      className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm max-md:p-0"
       onClick={() => phase.step !== 'sending' && onClose()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="submit-title"
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-space-900 shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-space-900 shadow-2xl max-md:rounded-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-1 bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400" />
@@ -160,7 +160,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, onClose }:
                 placeholder="https://github.com/team/prototype"
                 spellCheck={false}
                 autoComplete="off"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 font-mono text-sm placeholder:text-slate-600 focus:border-violet-400/60 focus:outline-none disabled:opacity-50"
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 font-mono text-sm placeholder:text-slate-600 focus:border-violet-400/60 focus:outline-none disabled:opacity-50 max-md:text-base"
               />
               <p className="mt-1.5 text-xs text-slate-500">
                 Monorepo? Link the folder: <span className="font-mono">…/tree/main/apps/my-prototype</span>
