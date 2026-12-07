@@ -4,6 +4,7 @@ import asyncio
 import functools
 import json
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from showroom.agent.harvest import (
     harvest_directory,
 )
 from showroom.agent.llm import ToolCall
+from showroom.agent.preview import Preview
 from showroom.config import REPO_ROOT
 from showroom.harvest import HarvestError, load_harvester
 from showroom.ingestion.extract import MAX_ASSET_BYTES
@@ -38,6 +40,9 @@ HANG = object()  # a model round that never answers
 README = """# Receipt Sorter
 
 Sorts receipts into folders. ![Upload screen](docs/upload.png)
+
+Receipts pile up, and accountants lose hours sorting them. Handwriting is not supported yet.
+See the [Docs](https://example.org/docs).
 
 <img alt="Review screen" src="./docs/review.jpg" data-src="docs/lazy.png">
 
@@ -104,15 +109,20 @@ class FakeGitHub:
         """Nothing to close."""
 
 
+def claim(text: str, quote: str) -> dict:
+    """A claim of the model: a text and the excerpt of the docs that states it."""
+    return {"text": text, "quote": quote}
+
+
 def draft(**changes) -> dict:
     """A model draft in the shape of the strict schema, with ``changes`` applied."""
     steps = [("Upload", "Upload", "docs/upload.png"), ("upload", "Review", "invented.png")]
     steps.append(("sort", "Sort", None))
     return {
         "name": "Receipt Sorter",
-        "one_liner": "Sorts receipts into folders.",
-        "problem": "Receipts pile up.",
-        "audience": ["Accountants"],
+        "one_liner": claim("Sorts receipts into folders.", "Sorts receipts into folders."),
+        "problem": claim("Receipts pile up.", "Receipts pile up, and accountants lose hours"),
+        "audience": [claim("Accountants", "accountants lose hours sorting them")],
         "team": {"name": "", "contact": "ledger@example.org"},
         "steps": [
             {"id": id_, "title": title, "explanation": f"{title} a receipt.", "anchor": None}
@@ -133,6 +143,15 @@ def draft(**changes) -> dict:
 def save(arguments: dict, call_id: str = "call-1") -> list:
     """A model round that calls the tool with ``arguments``."""
     return [ToolCall(id=call_id, name=TOOL, arguments=json.dumps(arguments))]
+
+
+FAKE_PREVIEW = Preview(gif=b"GIF89a planet", png=b"PNG planet", source="procedural")
+
+
+@pytest.fixture(autouse=True)
+def fake_preview(monkeypatch):
+    """A fixed planet: the real one takes about 3 s per harvest."""
+    monkeypatch.setattr(harvest_module, "procedural_preview", lambda *args, **kwargs: FAKE_PREVIEW)
 
 
 @pytest.fixture
@@ -157,8 +176,9 @@ def test_repo_without_manifest_gives_a_draft_that_passes_validation(repo):
 
     assets = [asset.path for asset in result.assets]
     assert validate_draft(result.manifest, assets) == []
-    # Only local images inside the folder: no URL, nothing outside, nothing over 4 MB.
-    assert assets == ["docs/upload.png", "docs/review.jpg"]
+    # Only local images inside the folder: no URL, nothing outside, nothing over 4 MB; then the
+    # planet preview.
+    assert assets == ["docs/upload.png", "docs/review.jpg", "preview.gif"]
     manifest = result.manifest
     assert manifest["id"] == "receipt-sorter"
     assert manifest["demo"] == {"mode": "captured"}
@@ -230,7 +250,7 @@ def test_problems_go_back_to_the_model_once(repo, fixed, problems):
             APIConnectionError(request=httpx2.Request("POST", "https://api.openai.com")),
             r"not available.*\(APIConnectionError\)",
         ),
-        (HANG, "did not answer within"),
+        (HANG, "did not answer in time"),
     ],
     ids=["failed-response", "connection", "timeout"],
 )
@@ -426,6 +446,14 @@ def test_links_and_contacts_keep_the_repo_and_authors_within_the_caps(repo):
     docs_links = [{"label": f"Doc {i}", "url": f"https://example.org/{i}"} for i in range(10)]
     team_link = {"label": "Alice on LinkedIn", "url": "https://linkedin.com/in/al/"}
     arguments = draft(contacts=[team_contact, *members], links=[team_link, *docs_links])
+    team_page = [
+        "# Team",
+        "",
+        "- Alice Example, design: [Alice on LinkedIn](https://linkedin.com/in/al/)",
+    ]
+    team_page += [f"- Member {i}" for i in range(10)]
+    team_page += [f"- [Doc {i}](https://example.org/{i})" for i in range(10)]
+    (repo / "docs" / "TEAM.md").write_text("\n".join(team_page) + "\n")  # the docs back them
 
     result = harvest_directory(
         repo, REF, llm=FakeLLM(save(arguments)), find_authors=lambda: [alice, carol]
@@ -477,11 +505,11 @@ def test_repo_without_images_gets_the_placeholder(tmp_path):
 
     result = harvest_directory(tmp_path, REF, llm=FakeLLM(save(draft(steps=steps))))
 
-    (asset,) = result.assets
-    assert asset.path == "placeholder.png"
+    asset, planet = result.assets
+    assert (asset.path, planet.path) == ("placeholder.png", "preview.gif")
     assert asset.content.startswith(b"\x89PNG") and len(asset.content) <= 20_000
     assert {step["image"] for step in result.manifest["steps"]} == {"placeholder.png"}
-    assert validate_draft(result.manifest, [asset.path]) == []  # the publish check
+    assert validate_draft(result.manifest, [asset.path, planet.path]) == []  # the publish check
 
 
 def test_model_error_text_stays_out_of_the_log(repo, caplog):
@@ -626,7 +654,11 @@ def test_image_links_that_the_file_system_rejects_are_skipped(repo):
 
     result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
 
-    assert sorted(asset.path for asset in result.assets) == ["docs/review.jpg", "docs/upload.png"]
+    assert sorted(asset.path for asset in result.assets) == [
+        "docs/review.jpg",
+        "docs/upload.png",
+        "preview.gif",
+    ]
 
 
 def prompt_of(llm: FakeLLM) -> str:
@@ -729,3 +761,196 @@ def test_a_readme_too_large_for_the_budget_is_cut(client, tmp_path):
     assert len(response.content) <= 3_100_000
     (readme,) = [doc for doc in response.json()["documents"] if doc["kind"] == "readme"]
     assert readme["content"].endswith("[truncated]")
+
+
+@pytest.mark.parametrize("path", ["markdown", "showroom.yaml"])
+def test_draft_gets_the_procedural_preview(repo, tmp_path, path):
+    """Without a preview of its own, the draft shows the planet of showroom.agent.preview."""
+    if path == "markdown":
+        folder, llm = repo, FakeLLM(save(draft()))
+    else:
+        folder, llm = shutil.copytree(SAMPLE, tmp_path / "sample"), None
+        manifest_file = folder / "showroom.yaml"
+        manifest_file.write_text(manifest_file.read_text().replace("preview: assets/", "# "))
+
+    result = harvest_directory(folder, REF, llm=llm)
+
+    assert result.manifest["preview"] == "preview.gif"
+    (gif,) = [asset for asset in result.assets if asset.path == "preview.gif"]
+    assert (gif.media_type, gif.content) == ("image/gif", FAKE_PREVIEW.gif)
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_team_preview_is_kept():
+    """A showroom.yaml with a preview keeps it; no planet is added."""
+    result = harvest_directory(SAMPLE, REF)
+
+    assert result.manifest["preview"] == "assets/preview.gif"
+    assert "preview.gif" not in [asset.path for asset in result.assets]
+
+
+@pytest.mark.parametrize(
+    "planet",
+    [RuntimeError("no font"), FAKE_PREVIEW.model_copy(update={"gif": b"G" * 300_001})],
+    ids=["error", "too large"],
+)
+def test_draft_without_a_usable_preview_stays_valid(repo, monkeypatch, planet):
+    """A failing or too large planet leaves the draft without a preview."""
+
+    def make_planet(*args, **kwargs):
+        if isinstance(planet, Exception):
+            raise planet
+        return planet
+
+    monkeypatch.setattr(harvest_module, "procedural_preview", make_planet)
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
+
+    assert not result.manifest.get("preview")
+    assert "preview.gif" not in [asset.path for asset in result.assets]
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_repo_image_at_the_preview_path_is_kept(repo):
+    """The planet never replaces an image of the repository that has the same path."""
+    (repo / "preview.gif").write_bytes(b"GIF89a team image")
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text() + "![Team](preview.gif)\n")
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
+
+    (gif,) = [asset for asset in result.assets if asset.path == "preview.gif"]
+    assert gif.content == b"GIF89a team image"
+    assert not result.manifest.get("preview")
+
+
+def test_no_model_call_starts_after_the_deadline(repo):
+    """A slow download can use up the time: then the model is not called at all."""
+    llm = FakeLLM(save(draft()))
+
+    with pytest.raises(HarvestError, match="no time was left"):
+        harvest_directory(repo, REF, llm=llm, deadline=time.monotonic() - 1)
+
+    assert llm.calls == []
+
+
+def test_model_call_gets_only_the_time_left(repo, monkeypatch):
+    """The first call ends at the deadline, not a full model timeout later."""
+    monkeypatch.setattr(harvest_module, "LLM_TIMEOUT_S", 5.0)
+    start = time.monotonic()
+
+    with pytest.raises(HarvestError, match="did not answer in time"):
+        harvest_directory(repo, REF, llm=FakeLLM(HANG), deadline=start + 0.5)
+
+    assert time.monotonic() - start < 3
+
+
+def test_authors_are_skipped_when_a_model_call_would_not_fit_after_them(repo):
+    """The author lookup (up to 20 s) runs only if a full model call still fits after it."""
+    looked_up = []
+
+    def find_authors():
+        looked_up.append(True)
+        return []
+
+    harvest_directory(
+        repo,
+        REF,
+        llm=FakeLLM(save(draft())),
+        deadline=time.monotonic() + 60,
+        find_authors=find_authors,
+    )
+
+    assert looked_up == []
+
+
+def test_preview_is_skipped_when_time_is_short(repo):
+    """The planet is decoration: it is not drawn when less than PREVIEW_S is left."""
+    deadline = time.monotonic() + 5
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())), deadline=deadline)
+
+    assert not result.manifest.get("preview")
+
+
+def test_draft_without_an_audience_says_not_documented_yet(repo):
+    """The schema needs one audience item: an empty audience becomes "Not documented yet"."""
+    llm = FakeLLM(save(draft(audience=[])), save(draft(audience=[])))
+
+    result = harvest_directory(repo, REF, llm=llm)
+
+    assert result.manifest["audience"] == ["Not documented yet"]
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+    assert len(llm.calls) == 1  # no repair call for it
+
+
+def test_claims_without_evidence_never_reach_the_draft(repo):
+    """Repo text steers the model to an integration that the docs lack: a real quote does not
+    carry it into the draft, in any field. Claims that their quotes state stay."""
+    real = "Sorts receipts into folders."
+    steps = draft()["steps"]
+    steps[2] = steps[2] | {"title": "Sync", "explanation": "Sync the folders to SAP."}
+    arguments = draft(
+        one_liner=claim("Sorts receipts into folders and syncs them to SAP.", real),
+        problem=claim("Receipts pile up.", "receipts pile up in every office"),  # not in the docs
+        goal=claim("Replace SAP Concur.", real),
+        audience=[
+            claim("Accountants", "accountants lose hours sorting them"),
+            claim("SAP admins", real),
+        ],
+        limits=[
+            claim("Handwriting is not supported yet.", "Handwriting is not supported yet."),
+            claim("Needs SAP 4.0.", real),
+        ],
+        learnings=[claim("SAP is hard.", real)],
+        steps=steps,
+        links=[{"label": "SAP connector", "url": "https://sap.example.com"}],
+        contacts=[{"name": "SAP Support", "role": None, "email": None}],
+    )
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments), save(arguments)))
+
+    manifest = result.manifest
+    assert "SAP" not in json.dumps(manifest)
+    assert '"quote"' not in json.dumps(manifest)
+    assert manifest["one_liner"] == manifest["problem"] == "Not documented yet"
+    assert manifest["goal"] is None
+    assert manifest["audience"] == ["Accountants"]
+    assert manifest["limits"] == ["Handwriting is not supported yet."]
+    assert manifest["learnings"] == []
+    assert manifest["steps"][2]["explanation"] == "Not documented yet"
+    assert validate_draft(manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_quotes_may_leave_out_link_targets_and_markup(repo):
+    """Models quote the text of a Markdown link without its URL, and drop marks like _x_."""
+    guide = (
+        "# Guide\n\nSubmit [a Pull Request](https://example.org/pr) to the _original_ project.\n"
+    )
+    (repo / "docs" / "GUIDE.md").write_text(guide)
+    quote = "Submit a Pull Request to the original project"
+    raw = "Submit [a Pull Request](https://example.org/pr) to the _original_ project"
+    arguments = draft(
+        goal=claim("Practice a Pull Request.", quote),
+        challenges=[claim("Learning the Pull Request flow.", raw)],  # Markdown as written
+    )
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments)))
+
+    assert result.manifest["goal"] == "Practice a Pull Request."
+    assert result.manifest["challenges"] == ["Learning the Pull Request flow."]
+
+
+def test_long_runs_in_headings_do_not_stall_the_harvest(tmp_path, monkeypatch):
+    """Ben's HEADING regex backtracks on long runs of blanks (2,000 take 15 s) or '#': the
+    download is defused before any extractor reads it."""
+    repo = shutil.copytree(SAMPLE, tmp_path / "repo")
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text() + "\n# a" + " " * 1_500 + "b\n" + "#" * 3_000 + " x\n")
+    monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(repo))
+    start = time.monotonic()
+
+    result = harvest("https://github.com/acme/meeting-notes")
+
+    assert time.monotonic() - start < 2
+    assert result.manifest["id"] == "meeting-notes"

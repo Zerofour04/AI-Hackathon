@@ -8,7 +8,8 @@ path fails or breaks a limit, the procedural planet is drawn instead. The look f
 ``frontend/src/space/SpaceView.tsx``: the planet's accent colour, white highlight top left, dark
 shadow bottom right, soft glow.
 
-Not wired into the harvester or the frontend; the sample prototypes ship generated GIFs.
+The harvester gives each draft without a preview the procedural planet (``agent/harvest.py``);
+the sample prototypes ship generated GIFs.
 
 CLI: ``python -m showroom.agent.preview <prototype_dir>... --out DIR [--accent #RRGGBB] [--ai]``
 """

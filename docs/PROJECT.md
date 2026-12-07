@@ -283,9 +283,16 @@ The AI harvester `showroom.agent.harvest:harvest` fetches the repository anonymo
 call drafts a captured-mode dataset from the README, FAQ and other Markdown docs (60,000
 characters in total), their Mermaid diagrams and up to 5 images that the docs show (png, jpg,
 webp, gif; max. 4 MB each; files inside the repository only). If the draft has problems, they go
-back to the model once. The draft holds only facts from the docs; limits that the docs do not
-name start with "Not documented yet"; without an image in the docs, the steps show a bundled
-placeholder. Before the contacts and links that the docs name, it adds the top 5 GitHub
+back to the model once. The draft holds only facts from the docs: the one-liner, problem, goal,
+size and each audience, limit, challenge and learning come with an exact quote of the docs, and
+code keeps a text only if its quote is in the docs and holds every name and number of the text.
+Names and numbers in steps, contacts and links must be in the docs too. A text without evidence
+becomes "Not documented yet" or goes. This shows where a text comes from, not that it is true: a
+claim that the README itself makes passes. Without an image in the docs, the steps show a bundled
+placeholder; without a preview, the draft gets the procedural planet (`preview.gif`). A
+`showroom.yaml` over 64 KB, not in UTF-8 or with YAML aliases is not parsed. The manifest,
+documents and diagrams together stay within 3 MB of JSON (the README stays, other items are left
+out). Before the contacts and links that the docs name, it adds the top 5 GitHub
 contributors (no bots) with only what they published on GitHub (display name, profile, a LinkedIn
 account linked on the profile; never emails), for the team to check before it publishes.
 
@@ -307,7 +314,7 @@ user by hand (needs the OpenAI key, not the flag):
 | Env var | Default | Description |
 |---|---|---|
 | `OPENAI_API_KEY` | – | Needed for repositories without a valid `showroom.yaml` |
-| `OPENAI_HARVEST_MODEL` | `gpt-6-luna` | Model of the draft call; 45 s timeout per call, about 100 s per harvest |
+| `OPENAI_HARVEST_MODEL` | `gpt-6-luna` | Model of the draft call. One deadline, 100 s from the start of the download: each call gets at most 45 s and none starts after it |
 | `HARVEST_PEOPLE_SEARCH` | off | `1` turns on the LinkedIn suggestions above (at most 25 s more per harvest) |
 | `OPENAI_PEOPLE_MODEL` | `gpt-6-luna` | Model of the LinkedIn suggestions; it must support the `web_search` tool |
 
