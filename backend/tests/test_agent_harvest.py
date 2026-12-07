@@ -530,3 +530,14 @@ def _nodes(node: dict):
     for child in [node.get("items"), *node.get("anyOf", [])]:
         if child:
             yield from _nodes(child)
+
+
+def test_image_links_that_the_file_system_rejects_are_skipped(repo):
+    """A null byte or an overlong name in an image link does not stop the harvest."""
+    readme = repo / "README.md"
+    bad_links = "![Null](docs/a%00b.png) ![Long](" + "x" * 300 + ".png)"
+    readme.write_text(readme.read_text() + bad_links + "\n")
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
+
+    assert sorted(asset.path for asset in result.assets) == ["docs/review.jpg", "docs/upload.png"]

@@ -648,8 +648,9 @@ def _image_references(markdown: str) -> list[tuple[str, str]]:
 def _local_image(repo_dir: Path, doc_path: str, src: str) -> str | None:
     """The path of an image in ``repo_dir`` that a doc refers to as ``src``.
 
-    None for URLs, other file types, symlinks, files over 4 MB and paths outside the folder.
-    A leading ``/`` means the folder root, as on GitHub for a single-prototype repo.
+    None for URLs, other file types, symlinks, files over 4 MB, paths outside the folder and
+    links that the file system rejects (a null byte, a name that is too long). A leading ``/``
+    means the folder root, as on GitHub for a single-prototype repo.
     """
     src = unquote(src.split("#")[0].split("?")[0])
     if _URL.match(src) or not src.lower().endswith(IMAGE_SUFFIXES):
@@ -657,10 +658,15 @@ def _local_image(repo_dir: Path, doc_path: str, src: str) -> str | None:
     root = repo_dir.resolve()
     base = root if src.startswith("/") else (root / doc_path).parent
     candidate = base / src.lstrip("/")
-    if candidate.is_symlink():
-        return None
-    path = candidate.resolve()
-    if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size > MAX_ASSET_BYTES:
+    try:
+        if candidate.is_symlink():
+            return None
+        path = candidate.resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            return None
+        if path.stat().st_size > MAX_ASSET_BYTES:
+            return None
+    except (OSError, ValueError):
         return None
     relative = path.relative_to(root).as_posix()
     return None if "\\" in relative else relative
