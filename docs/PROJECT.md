@@ -272,6 +272,22 @@ class HarvestResult(BaseModel):
 Plug it in with the env var `HARVESTER=showroom.agent.harvest:harvest` (module:function).
 Until then `basic_harvest` is used, which only works for repos that already contain a `showroom.yaml`.
 
+The AI harvester `showroom.agent.harvest:harvest` fetches the repository anonymously (never with
+`GITHUB_TOKEN`) and keeps a valid `showroom.yaml` as it is, without AI. Else one structured model
+call drafts a captured-mode dataset from the README, FAQ and other Markdown docs (60,000
+characters in total), their Mermaid diagrams and up to 5 images that the docs show (png, jpg,
+webp, gif; max. 4 MB each; files inside the repository only). If the draft has problems, they go
+back to the model once. The draft holds only facts from the docs; limits that the docs do not
+name start with "Not documented yet"; without an image in the docs, the steps show a bundled
+placeholder. Before the contacts and links that the docs name, it adds the top 5 GitHub
+contributors (no bots) with only what they published on GitHub (display name, profile, a LinkedIn
+account linked on the profile; never emails), for the team to check before it publishes. Settings:
+
+| Env var | Default | Description |
+|---|---|---|
+| `OPENAI_API_KEY` | – | Needed for repositories without a valid `showroom.yaml` |
+| `OPENAI_HARVEST_MODEL` | `gpt-6-luna` | Model of the draft call; 45 s timeout per call, about 100 s per harvest |
+
 ### Projects (showroom cards)
 
 | Method | Path | Description |

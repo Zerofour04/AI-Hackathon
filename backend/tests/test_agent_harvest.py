@@ -1,0 +1,532 @@
+"""Offline tests for the AI harvester: local repositories and a scripted model, no network."""
+
+import asyncio
+import functools
+import json
+import shutil
+from pathlib import Path
+
+import httpx
+import httpx2
+import pytest
+from openai import APIConnectionError, AsyncOpenAI
+
+from showroom.agent import harvest as harvest_module
+from showroom.agent.harvest import (
+    CODE_FIELDS,
+    NOT_DOCUMENTED,
+    TOOL,
+    Author,
+    draft_schema,
+    github_authors,
+    harvest,
+    harvest_directory,
+)
+from showroom.agent.llm import ToolCall
+from showroom.config import REPO_ROOT
+from showroom.harvest import HarvestError, load_harvester
+from showroom.ingestion.extract import MAX_ASSET_BYTES
+from showroom.ingestion.github import GitHubError, RepoRef
+from showroom.manifest.schema import Manifest
+from showroom.submissions import validate_draft
+
+REF = RepoRef("acme", "Receipt_Sorter", None)
+SAMPLE = REPO_ROOT / "prototypes" / "meeting-notes"  # captured sample with a valid showroom.yaml
+HANG = object()  # a model round that never answers
+README = """# Receipt Sorter
+
+Sorts receipts into folders. ![Upload screen](docs/upload.png)
+
+<img alt="Review screen" src="./docs/review.jpg" data-src="docs/lazy.png">
+
+![Remote](https://example.org/remote.png) ![Escape](../outside.png) ![Big](big.png)
+
+## Architecture
+
+```mermaid
+graph TD; Upload-->Sort
+```
+"""
+
+
+class FakeLLM:
+    """Scripted :class:`~showroom.agent.llm.LLMClient`: each stream plays the next round.
+
+    :param rounds: Per round, the items to yield, an exception to raise, or :data:`HANG`.
+    """
+
+    def __init__(self, *rounds) -> None:
+        """Keep the script; ``calls`` records what each stream received."""
+        self.rounds = list(rounds)
+        self.calls = []
+
+    async def stream(self, transcript, tools, *, allow_tools=True):
+        """Record the call, then play the next round."""
+        self.calls.append({"transcript": list(transcript), "tools": tools})
+        round_ = self.rounds.pop(0)
+        if round_ is HANG:
+            await asyncio.sleep(60)
+        if isinstance(round_, Exception):
+            raise round_
+        for item in round_:
+            yield item
+
+    def tool_result(self, call, output):
+        """Return a plain result item."""
+        return {"call_id": call.id, "output": output}
+
+
+class FakeGitHub:
+    """Stand-in for the GitHubClient class: serves ``source`` as the repo, or fails."""
+
+    def __init__(self, source: Path | None = None, error: Exception | None = None) -> None:
+        """Keep the repo folder or the error to raise."""
+        self.source, self.error = source, error
+
+    def __call__(self, token, max_bytes):
+        """Create the client; public submissions must never use GITHUB_TOKEN."""
+        assert token is None
+        return self
+
+    def latest_commit_sha(self, ref):
+        """Fail with the error, else return a fixed SHA."""
+        if self.error:
+            raise self.error
+        return "abc123"
+
+    def download(self, ref, sha, dest):
+        """Copy the source folder like an unpacked tarball."""
+        return shutil.copytree(self.source, dest / f"{ref.owner}-{ref.repo}-{sha}")
+
+    def close(self):
+        """Nothing to close."""
+
+
+def draft(**changes) -> dict:
+    """A model draft in the shape of the strict schema, with ``changes`` applied."""
+    steps = [("Upload", "Upload", "docs/upload.png"), ("upload", "Review", "invented.png")]
+    steps.append(("sort", "Sort", None))
+    return {
+        "name": "Receipt Sorter",
+        "one_liner": "Sorts receipts into folders.",
+        "problem": "Receipts pile up.",
+        "audience": ["Accountants"],
+        "team": {"name": "", "contact": "ledger@example.org"},
+        "steps": [
+            {"id": id_, "title": title, "explanation": f"{title} a receipt.", "anchor": None}
+            | {"image": image, "regions": []}
+            for id_, title, image in steps
+        ],
+        "limits": [],
+        "topic": "Finance",
+        "size": None,
+        "goal": None,
+        "challenges": [],
+        "learnings": [],
+        "links": [{"label": "Docs", "url": "https://example.org/docs"}],
+        "contacts": [],
+    } | changes
+
+
+def save(arguments: dict, call_id: str = "call-1") -> list:
+    """A model round that calls the tool with ``arguments``."""
+    return [ToolCall(id=call_id, name=TOOL, arguments=json.dumps(arguments))]
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A prototype folder without showroom.yaml: README, FAQ, two images, and decoys."""
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "README.md").write_text(README)
+    (repo / "docs" / "FAQ.md").write_text("# FAQ\n\nIs it free? Yes.\n")
+    (repo / "CHANGELOG.md").write_text("# Changelog\n\nv1\n")
+    (repo / "docs" / "upload.png").write_bytes(b"png")
+    (repo / "docs" / "review.jpg").write_bytes(b"jpg")
+    (repo / "big.png").write_bytes(b"0" * (MAX_ASSET_BYTES + 1))
+    (tmp_path / "outside.png").write_bytes(b"png")
+    return repo
+
+
+def test_repo_without_manifest_gives_a_draft_that_passes_validation(repo):
+    """Docs, images and diagrams are harvested; code sets what the model must not guess."""
+    llm = FakeLLM(save(draft()))
+    result = harvest_directory(repo, REF, "abc123", llm=llm)
+
+    assets = [asset.path for asset in result.assets]
+    assert validate_draft(result.manifest, assets) == []
+    # Only local images inside the folder: no URL, nothing outside, nothing over 4 MB.
+    assert assets == ["docs/upload.png", "docs/review.jpg"]
+    manifest = result.manifest
+    assert manifest["id"] == "receipt-sorter"
+    assert manifest["demo"] == {"mode": "captured"}
+    assert manifest["team"] == {"name": "acme", "contact": None}  # no scraped email
+    assert [(step["id"], step["image"]) for step in manifest["steps"]] == [
+        ("upload", "docs/upload.png"),
+        ("upload-2", "docs/review.jpg"),  # an invented path gets an unused image
+        ("sort", "docs/upload.png"),  # no unused image left: one is reused
+    ]
+    assert manifest["limits"] == [NOT_DOCUMENTED]
+    assert manifest["links"][0] == {
+        "label": "GitHub",
+        "url": "https://github.com/acme/Receipt_Sorter",
+    }
+    assert manifest["docs"] == {"readme": "README.md", "faq": "docs/FAQ.md", "extra": []}
+    assert [(doc.kind, doc.path) for doc in result.documents] == [
+        ("readme", "README.md"),
+        ("faq", "docs/FAQ.md"),
+    ]
+    assert [diagram.mermaid for diagram in result.diagrams] == ["graph TD; Upload-->Sort"]
+    assert result.commit_sha == "abc123"
+
+    (call,) = llm.calls
+    prompt = call["transcript"][1]["content"]
+    assert "- docs/upload.png (alt text: Upload screen; shown in README.md)" in prompt
+    assert "Is it free?" in prompt and "Changelog" not in prompt
+
+
+def test_valid_showroom_yaml_is_kept_without_a_model_call(tmp_path, monkeypatch):
+    """A monorepo folder with a valid showroom.yaml takes the basic path: no model call."""
+    shutil.copytree(SAMPLE, tmp_path / "repo" / "apps" / "meeting-notes")
+    monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(tmp_path / "repo"))
+    monkeypatch.setattr(harvest_module, "_ask", None)  # any model call would fail
+
+    result = harvest("https://github.com/acme/hack/tree/main/apps/meeting-notes")
+
+    assert load_harvester("showroom.agent.harvest:harvest") is harvest  # the HARVESTER value
+    assert result.commit_sha == "abc123"
+    assert result.manifest["id"] == "meeting-notes"
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+@pytest.mark.parametrize(
+    ("fixed", "problems"),
+    [(True, 0), (False, 1)],
+    ids=["fixed-by-repair", "still-open"],
+)
+def test_problems_go_back_to_the_model_once(repo, fixed, problems):
+    """Open problems are sent back once; the best draft is returned even if problems remain."""
+    two_steps = draft(steps=draft()["steps"][:2])
+    llm = FakeLLM(save(two_steps), save(draft() if fixed else two_steps, "call-2"))
+
+    result = harvest_directory(repo, REF, llm=llm)
+
+    assert len(llm.calls) == 2
+    feedback = llm.calls[1]["transcript"][-1]
+    assert feedback["call_id"] == "call-1"
+    assert feedback["output"].startswith("Not saved.")
+    assert "steps: List should have at least 3 items" in feedback["output"]
+    assets = [asset.path for asset in result.assets]
+    assert len(validate_draft(result.manifest, assets)) == problems
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (RuntimeError("OpenAI response failed: sk-secret"), r"not available.*\(RuntimeError\)"),
+        (
+            APIConnectionError(request=httpx2.Request("POST", "https://api.openai.com")),
+            r"not available.*\(APIConnectionError\)",
+        ),
+        (HANG, "did not answer within"),
+    ],
+    ids=["failed-response", "connection", "timeout"],
+)
+def test_model_errors_become_readable_harvest_errors(repo, monkeypatch, error, message):
+    """A failing model call raises HarvestError with a short message and no details."""
+    monkeypatch.setattr(harvest_module, "LLM_TIMEOUT_S", 0.05)
+    with pytest.raises(HarvestError, match=message) as caught:
+        harvest_directory(repo, REF, llm=FakeLLM(error))
+    assert "sk-secret" not in str(caught.value)
+
+
+def test_missing_api_key_becomes_a_harvest_error(repo, monkeypatch):
+    """Without OPENAI_API_KEY the AI path fails with a message for the team."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_ADMIN_KEY", raising=False)
+    monkeypatch.setattr(harvest_module, "openai_api_key", lambda: None)  # no backend/.env key
+    with pytest.raises(HarvestError, match="no OpenAI API key"):
+        harvest_directory(repo, REF)
+
+
+def test_default_client_sends_a_strict_call_with_the_harvest_model(repo, monkeypatch):
+    """Over the real SDK: one request with OPENAI_HARVEST_MODEL and the derived strict schema."""
+    requests = mock_openai(monkeypatch, draft())
+    monkeypatch.setenv("OPENAI_HARVEST_MODEL", "test-model")
+
+    result = harvest_directory(repo, REF)
+
+    (request,) = requests
+    assert request["model"] == "test-model"
+    (tool,) = request["tools"]
+    assert (tool["name"], tool["strict"], tool["parameters"]) == (TOOL, True, draft_schema())
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_harvest_adds_the_github_authors_on_the_model_path(repo, monkeypatch):
+    """harvest() gives the model path its author lookup; the authors reach the draft."""
+    monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(repo))
+    bob = Author("bob", "Bob", "https://github.com/bob")
+    monkeypatch.setattr(harvest_module, "github_authors", lambda ref: [bob])
+    mock_openai(monkeypatch, draft())
+
+    result = harvest("https://github.com/acme/Receipt_Sorter")
+
+    contact = {"name": "Bob", "role": "GitHub contributor (@bob)", "email": None}
+    assert result.manifest["contacts"] == [contact]
+    assert result.manifest["links"][1] == {
+        "label": "Bob (GitHub)",
+        "url": "https://github.com/bob",
+    }
+
+
+def test_tool_schema_is_strict_and_derived_from_the_manifest():
+    """The tool schema follows the Manifest and keeps only what strict tool calls accept."""
+    schema = draft_schema()
+
+    assert set(schema["properties"]) == set(Manifest.model_fields) - set(CODE_FIELDS)
+    assert set(schema["$defs"]) == {"Contact", "Link", "Region", "Step", "Team"}  # only used ones
+    for node in _nodes(schema):
+        assert not {"default", "pattern", "maxLength", "minItems", "const", "title"} & set(node)
+        if "properties" in node:
+            assert node["required"] == list(node["properties"])
+            assert node["additionalProperties"] is False
+        if "$ref" in node:
+            assert set(node) == {"$ref"}
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (GitHubError("repository or branch not found: https://github.com/acme/x"), "only public"),
+        (
+            httpx.HTTPStatusError(
+                "rate limit",
+                request=httpx.Request("GET", "https://api.github.com"),
+                response=httpx.Response(
+                    403, request=httpx.Request("GET", "https://api.github.com")
+                ),
+            ),
+            "HTTP 403",
+        ),
+        (httpx.ConnectError("offline"), "GitHub could not be reached"),
+    ],
+    ids=["not-found", "rate-limit", "offline"],
+)
+def test_fetch_errors_become_readable_harvest_errors(monkeypatch, error, message):
+    """GitHub errors, also those outside GitHubError, become HarvestError for the team."""
+    monkeypatch.setattr(harvest_module, "GitHubClient", FakeGitHub(error=error))
+    with pytest.raises(HarvestError, match=message):
+        harvest("https://github.com/acme/x")
+
+
+def github_api(contributors, users=None, accounts=None, status=200, left="59"):
+    """A fake GitHub REST API: an httpx client on a mock transport, and the requests it got."""
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer like GitHub: contributors, profiles and social accounts by login."""
+        requests.append(request)
+        if status != 200:
+            return httpx.Response(status, json={"message": "API rate limit exceeded"})
+        parts = request.url.path.strip("/").split("/")
+        if parts[-1] == "contributors":
+            body = contributors
+        elif parts[-1] == "social_accounts":
+            body = (accounts or {}).get(parts[1], [])
+        else:
+            body = (users or {}).get(parts[1], {"login": parts[1]})
+        return httpx.Response(200, json=body, headers={"x-ratelimit-remaining": left})
+
+    transport = httpx.MockTransport(handler)
+    return httpx.Client(transport=transport, base_url="https://api.github.com"), requests
+
+
+def contributor(login: str, contributions: int, type_: str = "User") -> dict:
+    """A contributors entry; the email must never be used."""
+    return {"login": login, "type": type_, "contributions": contributions, "email": "x@example.org"}
+
+
+def test_github_authors_takes_the_top_five_in_eleven_requests():
+    """Normal case: the top 5 by contributions, display names, anonymous, at most 11 requests."""
+    people = [contributor(f"dev{number}", 100 - number) for number in range(7)]
+    profile = {"name": " Dev\nZero ", "html_url": "https://github.com/dev0", "email": "x@y.org"}
+    http, requests = github_api(people[::-1], users={"dev0": profile})
+
+    authors = github_authors(REF, http=http)
+
+    assert [author.login for author in authors] == ["dev0", "dev1", "dev2", "dev3", "dev4"]
+    assert authors[0] == Author("dev0", "Dev Zero", "https://github.com/dev0")
+    assert authors[1] == Author("dev1", "dev1", "https://github.com/dev1")  # no display name
+    assert len(requests) == 11
+    assert requests[0].url.path == "/repos/acme/Receipt_Sorter/contributors"
+    assert requests[0].url.params["per_page"] == "10"
+    assert not any("authorization" in request.headers for request in requests)
+
+
+def test_bots_are_dropped():
+    """Contributors of type Bot and logins that end with [bot] are not authors."""
+    people = [contributor("dependabot[bot]", 90), contributor("ci-helper", 80, "Bot")]
+    http, _ = github_api([*people, contributor("alice", 10)])
+    assert [author.login for author in github_authors(REF, http=http)] == ["alice"]
+
+
+def test_only_linkedin_accounts_on_linkedin_com_are_kept():
+    """Provider linkedin with a linkedin.com host is kept; other accounts are dropped."""
+    accounts = {
+        "alice": [
+            {"provider": "twitter", "url": "https://twitter.com/alice"},
+            {"provider": "linkedin", "url": "https://www.linkedin.com/in/alice"},
+        ],
+        "bob": [
+            {"provider": "linkedin", "url": "https://linkedin.com.example.org/in/bob"},
+            {"provider": "generic", "url": "https://www.linkedin.com/in/bob"},
+        ],
+    }
+    http, _ = github_api([contributor("alice", 2), contributor("bob", 1)], accounts=accounts)
+    authors = github_authors(REF, http=http)
+    assert [author.linkedin for author in authors] == ["https://www.linkedin.com/in/alice", None]
+
+
+def test_rate_limit_gives_a_harvest_without_authors(repo):
+    """A 403 rate limit stops the lookup; the harvest still succeeds, without authors."""
+    http, requests = github_api([], status=403)
+    authors = functools.partial(github_authors, REF, http=http)
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())), find_authors=authors)
+
+    assert len(requests) == 1
+    assert result.manifest["contacts"] == []
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_few_requests_left_skips_the_author_profiles():
+    """Requests are kept for later downloads: the authors keep their login and profile URL."""
+    http, requests = github_api([contributor("alice", 2), contributor("bob", 1)], left="12")
+    authors = github_authors(REF, http=http)
+    assert authors == [
+        Author("alice", "alice", "https://github.com/alice"),
+        Author("bob", "bob", "https://github.com/bob"),
+    ]
+    assert len(requests) == 1
+
+
+def test_links_and_contacts_keep_the_repo_and_authors_within_the_caps(repo):
+    """Repo link, then authors, then the model's entries, cut at the schema caps without repeats."""
+    alice = Author(
+        "alice", "Alice Example", "https://github.com/alice", "https://linkedin.com/in/al"
+    )
+    carol = Author("carol", "C" * 150, "https://github.com/carol")
+    members = [{"name": f"Member {i}", "role": None, "email": None} for i in range(10)]
+    team_contact = {"name": "Alice Example", "role": "Design", "email": "alice@example.org"}
+    docs_links = [{"label": f"Doc {i}", "url": f"https://example.org/{i}"} for i in range(10)]
+    team_link = {"label": "Alice on LinkedIn", "url": "https://linkedin.com/in/al/"}
+    arguments = draft(contacts=[team_contact, *members], links=[team_link, *docs_links])
+
+    result = harvest_directory(
+        repo, REF, llm=FakeLLM(save(arguments)), find_authors=lambda: [alice, carol]
+    )
+
+    manifest = result.manifest
+    assert manifest["contacts"] == [
+        {"name": "Alice Example", "role": "GitHub contributor (@alice)", "email": None},
+        {"name": "C" * 100, "role": "GitHub contributor (@carol)", "email": None},
+        *members[:8],
+    ]
+    assert manifest["links"] == [
+        {"label": "GitHub", "url": "https://github.com/acme/Receipt_Sorter"},
+        {"label": "Alice Example (LinkedIn)", "url": "https://linkedin.com/in/al"},
+        {"label": "C" * 91 + " (GitHub)", "url": "https://github.com/carol"},
+        *docs_links[:7],
+    ]
+    assert validate_draft(manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_reused_step_image_gives_one_asset(tmp_path):
+    """A valid showroom.yaml may show one image in two steps; the asset comes back once."""
+    folder = shutil.copytree(SAMPLE, tmp_path / "meeting-notes")
+    manifest = folder / "showroom.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(text.replace("captures/02-summary.svg", "captures/01-upload.svg"))
+
+    result = harvest_directory(folder, REF, llm=FakeLLM())
+
+    paths = [asset.path for asset in result.assets]
+    assert len(paths) == len(set(paths))
+    assert "captures/01-upload.svg" in paths and "captures/02-summary.svg" not in paths
+
+
+def test_repo_without_images_gets_the_placeholder(tmp_path):
+    """Captured steps need an image: without one in the docs, every step shows the placeholder."""
+    (tmp_path / "README.md").write_text("# Receipt Sorter\n\nSorts receipts.\n")
+    steps = [
+        {
+            "id": name,
+            "title": name,
+            "explanation": "x",
+            "anchor": None,
+            "image": None,
+            "regions": [],
+        }
+        for name in ("upload", "sort", "review")
+    ]
+
+    result = harvest_directory(tmp_path, REF, llm=FakeLLM(save(draft(steps=steps))))
+
+    (asset,) = result.assets
+    assert asset.path == "placeholder.png"
+    assert asset.content.startswith(b"\x89PNG") and len(asset.content) <= 20_000
+    assert {step["image"] for step in result.manifest["steps"]} == {"placeholder.png"}
+    assert validate_draft(result.manifest, [asset.path]) == []  # the publish check
+
+
+def test_model_error_text_stays_out_of_the_log(repo, caplog):
+    """Provider errors may quote keys or input: the log gets the error class only."""
+    with pytest.raises(HarvestError):
+        harvest_directory(repo, REF, llm=FakeLLM(RuntimeError("key sk-secret leaked")))
+
+    assert "RuntimeError" in caplog.text
+    assert "sk-secret" not in caplog.text
+
+
+def mock_openai(monkeypatch, arguments: dict) -> list:
+    """Point the default OpenAI client at a mock that calls the tool with ``arguments``.
+
+    :returns: The request bodies that the mock receives.
+    """
+    function_call = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": TOOL,
+        "arguments": json.dumps(arguments),
+        "status": "completed",
+    }
+    body = sse({"type": "response.completed", "response": {"id": "r1", "output": [function_call]}})
+    requests = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        """Record the request body and answer with the scripted stream."""
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    sdk = functools.partial(AsyncOpenAI, api_key="test-key", http_client=http)
+    monkeypatch.setattr(harvest_module, "AsyncOpenAI", sdk)
+    return requests
+
+
+def sse(*events: dict) -> bytes:
+    """Encode Responses API stream events as a server-sent event body."""
+    return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+def _nodes(node: dict):
+    """Yield every schema node below and including ``node``."""
+    yield node
+    for key in ("properties", "$defs"):
+        for child in node.get(key, {}).values():
+            yield from _nodes(child)
+    for child in [node.get("items"), *node.get("anyOf", [])]:
+        if child:
+            yield from _nodes(child)
