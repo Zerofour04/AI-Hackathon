@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Markdown from 'react-markdown'
 import type { Command, ShowroomState } from '../actions/commands'
 import type { Project } from '../data/types'
-import { sendMessage } from './sendMessage'
+import { ChatError, sendMessage, type ChatTurn } from './sendMessage'
 
 interface Message {
   id: number
   role: 'user' | 'assistant'
   text: string
+  /** An error line: not sent back to the agent. */
+  error?: boolean
 }
 
 interface Props {
@@ -48,18 +50,29 @@ export function ChatPanel({ projects, state, run, collapsed, onToggle }: Props) 
     const question = text.trim()
     if (!question || pending) return
     setInput('')
+    // The chat so far, without the greeting and error lines, plus the new question.
+    const history: ChatTurn[] = [
+      ...messages
+        .filter((m) => m.id !== GREETING.id && !m.error)
+        .map((m) => ({ role: m.role, content: m.text })),
+      { role: 'user', content: question },
+    ]
     setMessages((m) => [...m, { id: nextId.current++, role: 'user', text: question }])
     setPending(true)
+    const replyId = nextId.current++
+    // Streams the answer into one message; the first delta creates it.
+    const appendText = (delta: string) =>
+      setMessages((m) =>
+        m.some((msg) => msg.id === replyId)
+          ? m.map((msg) => (msg.id === replyId ? { ...msg, text: msg.text + delta } : msg))
+          : [...m, { id: replyId, role: 'assistant', text: delta }],
+      )
     try {
-      const reply = await sendMessage(question, { projects, state })
-      setMessages((m) => [...m, { id: nextId.current++, role: 'assistant', text: reply.text }])
-      run(...reply.commands)
+      await sendMessage(history, { projects, state }, { onText: appendText, onCommand: run })
     } catch (err) {
       console.error(err)
-      setMessages((m) => [
-        ...m,
-        { id: nextId.current++, role: 'assistant', text: 'Sorry, something went wrong. Please try again.' },
-      ])
+      const text = err instanceof ChatError ? err.message : 'Sorry, something went wrong. Please try again.'
+      setMessages((m) => [...m, { id: nextId.current++, role: 'assistant', text, error: true }])
     } finally {
       setPending(false)
     }
