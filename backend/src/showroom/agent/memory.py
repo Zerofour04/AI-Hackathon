@@ -268,6 +268,15 @@ class VisitorMemory:
         return state, turns, {}
 
 
+def stored_turns(payload: str | None) -> list[str]:
+    """Return the stored turns as ``"role: text"`` lines, without an embedder or network.
+
+    :param payload: A semvec-v1 envelope, a legacy plain-text summary, or ``None``.
+    :returns: The transcript lines; a legacy summary gives ``["memory: <summary>"]``.
+    """
+    return _parse(payload)[1]
+
+
 def _parse(payload: str | None) -> tuple[dict | None, list[str]]:
     """Split a stored payload into its envelope and its transcript lines.
 
@@ -280,9 +289,16 @@ def _parse(payload: str | None) -> tuple[dict | None, list[str]]:
         data = json.loads(payload)
     except json.JSONDecodeError:  # plain text, written before Semvec
         data = None
-    if isinstance(data, dict) and data.get("format") == FORMAT:
+    is_envelope = isinstance(data, dict) and data.get("format") == FORMAT
+    if is_envelope and _is_text_list(data.get("baseline_turns")):
         return data, data["baseline_turns"]
+    # Plain text, or an envelope without its turns (the API stores any text): keep it as text.
     return None, [f"memory: {payload}"]
+
+
+def _is_text_list(value: object) -> bool:
+    """Return whether ``value`` is a list of strings."""
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 def _count_tokens(text: str) -> int:

@@ -1,4 +1,26 @@
-# Agent: visitor memory (Semvec)
+# Agent
+
+## Chat agent
+
+`run_agent` in `chat.py` is the agent of `POST /api/chat`: set
+`AGENT=showroom.agent.chat:run_agent`. It follows the agent contract in `showroom/chat.py`
+(docs/PROJECT.md §8) and streams `TextDelta` items and frontend command objects of
+`frontend/src/actions/commands.ts`, built only by `to_wire`.
+
+- Tools and guards: docs/PROJECT.md §5. A call with an ID outside the catalog or the open
+  project's manifest sends nothing to the UI; the model gets an error and can correct the call.
+  At most 4 tool rounds per turn. The route's `CommandGuard` checks every command again.
+- Model: OpenAI Responses API with `OPENAI_CHAT_MODEL` (default `gpt-6.2-sol`). The SDK reads
+  `OPENAI_API_KEY` from the environment only, not from `backend/.env`. Tests pass another
+  `LLMClient`: `functools.partial(run_agent, llm=...)`.
+- Memory: the prompt gets the latest remembered turns of `memory.summary` (Semvec envelope or
+  plain text, up to 2,000 characters), read without a key or network.
+  `remember_turn(conn, visitor_id, question, answer)` stores a turn. It blocks (embedding
+  requests): run it in a thread pool, and only for visitors who gave consent.
+- Try it on the sample prototypes, without a database:
+  `uv run python -m showroom.agent.chat "Does it work with SAP?" --project invoice-ai`
+
+## Visitor memory (Semvec)
 
 `VisitorMemory` remembers what a visitor said, across visits. Each turn is embedded and
 folded into a [Semvec](https://pypi.org/project/semvec/) state, so the agent gets a block of
@@ -30,7 +52,7 @@ proof = memory.delete(visitor_id)  # "forget me"; store.delete_visitor removes a
   Ed25519 PEM key, or pass `signing_priv_pem`. Without a key, `delete` returns only a
   SHA-256 hash. Check a certificate with `semvec.compliance.certificates.verify_certificate`.
 
-## Limits
+### Limits
 
 - The envelope is stored in `memory.summary` (about 84 KB after 12 turns at 256 dimensions).
   `GET /api/visitors/{id}/memory` returns it. A plain-text `PUT` replaces it; the next load

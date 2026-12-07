@@ -164,26 +164,39 @@ steps:
 
 ### Context per turn
 
-- System prompt: role, honesty rules, tool usage rules, persona (stretch).
-- Manifest of the current prototype (compact form).
-- README + FAQ of the current prototype (small enough to fit in context; no RAG needed for the MVP).
-- Current demo state: active step, mode.
-- Visitor memory summary (only with consent).
+- System prompt (fixed, the same in every turn): role, honesty rules, tool usage rules, answer in the visitor's language (German or English) in 2–5 sentences, persona (stretch).
+- Context message: a user-role message before the chat, marked as data from the showroom, not instructions. It holds one labeled JSON value per line, within one budget of 30,000 characters, most important first:
+  - Manifest of the open prototype (compact form, with the card fields and the limits).
+  - Current demo state: only `current_step`, and only if it is a step of the open prototype.
+  - Its Mermaid diagrams as a numbered list of titles (the index for `show_diagram`; at most 10 titles of at most 80 characters).
+  - Visitor memory (only with consent): the latest remembered turns.
+  - Catalog of all published prototypes (`id`, `name`, `one_liner`, `topic`): the allow-list for navigation.
+  - README + FAQ of the open prototype, cut to the budget that is left (no RAG needed for the MVP).
 
 ### Tools
 
 | Tool | Purpose | Guard |
 |---|---|---|
-| `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) | `step_id` must exist in the manifest |
-| `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") | `anchor_id` must exist in the manifest |
-| `get_prototype_info()` | Structured manifest data (limits, team, status) | read-only |
+| `filter_topic(topic \| null)` | Zoom the space view to one topic; `null` shows all (`filter`) | topic exists in the catalog |
+| `open_project(project_id)` | Zoom to a prototype and open its detail panel (`openDetail`) | id exists in the catalog |
+| `highlight_projects(project_ids)` | Light up matching prototypes; an empty list ends the highlight (`highlight`) | every id exists in the catalog |
+| `start_tour(project_id, step_id?)` | Start the guided tour, optionally at a step (`startTour`) | id in the catalog; `step_id` only for the open prototype and in its manifest |
+| `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) (`showStep`) | a prototype is open and its tour runs; `step_id` must exist in its manifest |
+| `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") (`highlightAnchor`) | a prototype is open in live mode and its tour runs; `anchor_id` must exist in its manifest |
+| `show_diagram(diagram_index)` | Open a Mermaid diagram of the open prototype full screen, e.g. the architecture for "How does it work?" (`showDiagram` with the prototype's `id`) | a prototype is open; the index exists in its diagram list |
+| `close_detail()`, `end_tour()`, `close_diagram()` | Close the detail panel, end the tour, close the diagram (`closeDetail`, `endTour`, `closeDiagram`) | none |
+| `get_prototype_info()` | Structured manifest data (limits, team, status, steps, anchors) | read-only; a prototype is open |
 | `request_handover(summary)` *(stretch)* | Visitor wants a call with the team | requires visitor confirmation in the UI |
 | `recommend_prototypes(need)` *(stretch)* | Concierge across all prototypes | read-only |
 
 The tools map to the frontend's commands (`showStep`, `highlightAnchor`, and for the space view
 `filter`, `highlight`, `openDetail`, `startTour`, …; see §8 Chat). The backend streams them as
 `event: action` and drops every command with unknown ids; the **frontend executes only commands
-whose IDs are declared** (`guardCommand`), as a second check.
+whose IDs are declared** (`guardCommand`), as a second check. The agent checks each tool call
+first: a call with an unknown id sends nothing, is logged, and returns an error to the model so
+that it can correct itself. A tour runs if `demo_state.current_step` names a step of the open
+prototype, or after `start_tour` in the same turn. A turn has at most 4 tool rounds and 60 s;
+each model request has a 30 s timeout, 1 retry and at most 8,000 output tokens.
 
 ### Honesty rules (system prompt)
 
@@ -193,7 +206,7 @@ whose IDs are declared** (`guardCommand`), as a second check.
 
 ### LLM provider
 
-The tool-calling agent sits behind a small `LLMClient` interface so the provider can be swapped. Default: OpenAI (Agents SDK or plain tool calling). **Open question:** which LLMs are allowed at the hackathon.
+The tool-calling agent sits behind a small `LLMClient` interface (`backend/src/showroom/agent/llm.py`) so the provider can be swapped. Default: the OpenAI Responses API with streamed tool calls; model from `OPENAI_CHAT_MODEL` (default `gpt-6.2-sol`), key from `OPENAI_API_KEY`. `POST /api/chat` uses this agent with `AGENT=showroom.agent.chat:run_agent` (§8); its optional keyword `llm` takes another `LLMClient`, e.g. a fake in tests. **Open question:** which LLMs are allowed at the hackathon.
 
 ## 6. Visitor memory
 
