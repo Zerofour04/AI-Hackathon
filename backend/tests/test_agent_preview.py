@@ -119,6 +119,26 @@ def assert_valid(preview: Preview) -> Image.Image:
     return gif
 
 
+def write_manifest(folder, prototype_id: str) -> None:
+    """Write the showroom.yaml fields that the CLI reads into a new prototype folder.
+
+    :param folder: Folder to create.
+    :param prototype_id: Prototype id.
+    """
+    folder.mkdir()
+    (folder / "showroom.yaml").write_text(f"id: {prototype_id}\nname: Demo\none_liner: A test.\n")
+
+
+@pytest.fixture
+def stub_render(monkeypatch):
+    """Replace the renderer in CLI tests that check files, not pictures.
+
+    :param monkeypatch: pytest fixture that restores the module afterwards.
+    """
+    fake = Preview(gif=b"GIF89a", png=b"PNG", source="procedural")
+    monkeypatch.setattr(preview_module, "make_preview", lambda *args, **kwargs: fake)
+
+
 def test_procedural_preview_is_the_same_for_the_same_id():
     """Without a key and a client, the planet depends on the id and topic only."""
     preview = make_preview("invoice-ai", "Invoice AI", "Extracts line items.", "Finance")
@@ -225,10 +245,47 @@ def test_rejected_gif_request_retries_with_a_still(caplog):
 def test_cli_writes_gif_and_png(tmp_path):
     """The CLI reads showroom.yaml and writes <id>.gif and <id>.png in the given accent."""
     folder = REPO_ROOT / "prototypes" / "meeting-notes"
-    main([str(folder), "--out", str(tmp_path), "--accent", "#38bdf8"])
+    assert main([str(folder), "--out", str(tmp_path), "--accent", "#38bdf8"]) == 0
     assert sorted(path.name for path in tmp_path.iterdir()) == [
         "meeting-notes.gif",
         "meeting-notes.png",
     ]
     expected = procedural_preview("meeting-notes", "Productivity", accent="#38bdf8")
     assert (tmp_path / "meeting-notes.gif").read_bytes() == expected.gif
+
+
+def test_cli_continues_after_a_bad_folder(tmp_path, capsys, stub_render):
+    """A folder without a manifest is reported; the other folders are still written."""
+    write_manifest(tmp_path / "one", "one")
+    write_manifest(tmp_path / "two", "two")
+    folders = [str(tmp_path / name) for name in ("one", "missing", "two")]
+    assert main([*folders, "--out", str(tmp_path / "out")]) == 1
+    written = sorted(path.name for path in (tmp_path / "out").iterdir())
+    assert written == ["one.gif", "one.png", "two.gif", "two.png"]
+    assert "missing" in capsys.readouterr().err
+
+
+def test_cli_replaces_a_symlink_instead_of_following_it(tmp_path, stub_render):
+    """An existing symlink in --out is replaced; the file it points to stays unchanged."""
+    write_manifest(tmp_path / "one", "one")
+    (tmp_path / "out").mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep")
+    (tmp_path / "out" / "one.gif").symlink_to(outside)
+    assert main([str(tmp_path / "one"), "--out", str(tmp_path / "out")]) == 0
+    assert outside.read_text() == "keep"
+    assert not (tmp_path / "out" / "one.gif").is_symlink()
+    assert (tmp_path / "out" / "one.gif").read_bytes() == b"GIF89a"
+
+
+def test_cli_reads_only_small_regular_manifests(tmp_path, monkeypatch, capsys, stub_render):
+    """A symlinked manifest and one over the byte cap are rejected before parsing."""
+    write_manifest(tmp_path / "real", "real")
+    (tmp_path / "linked").mkdir()
+    (tmp_path / "linked" / "showroom.yaml").symlink_to(tmp_path / "real" / "showroom.yaml")
+    assert main([str(tmp_path / "linked"), "--out", str(tmp_path / "out")]) == 1
+    assert "showroom.yaml is a symlink" in capsys.readouterr().err
+    monkeypatch.setattr(preview_module, "_MAX_MANIFEST_BYTES", 10)
+    assert main([str(tmp_path / "real"), "--out", str(tmp_path / "out")]) == 1
+    assert "larger than 10 bytes" in capsys.readouterr().err
+    assert not any((tmp_path / "out").iterdir())

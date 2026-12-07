@@ -15,6 +15,7 @@ CLI: ``python -m showroom.agent.preview <prototype_dir>... --out DIR [--accent #
 
 import argparse
 import base64
+import errno
 import hashlib
 import io
 import logging
@@ -22,6 +23,9 @@ import math
 import os
 import random
 import re
+import stat
+import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from functools import cache
 from itertools import islice, pairwise
@@ -31,9 +35,9 @@ from typing import Any, Literal
 import yaml
 from openai import OpenAI
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageOps, ImageSequence
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from showroom.manifest.loader import find_manifest
+from showroom.manifest.loader import MANIFEST_NAMES, ManifestError
 from showroom.manifest.schema import Identifier
 
 logger = logging.getLogger(__name__)
@@ -68,6 +72,7 @@ _STILL_SIZE = "816x816"  # smallest square above the API's floor of 655,360 px, 
 _MAX_AI_BYTES = 20_000_000  # decoded image from the API
 _MAX_AI_PIXELS = 3840 * 2160  # largest image size the API makes
 _GIF_REJECTED = {400, 403}  # HTTP status when the model or the account has no GIF output
+_MAX_MANIFEST_BYTES = 256 * 1024
 
 
 class Preview(BaseModel):
@@ -501,6 +506,51 @@ class _ManifestFields(BaseModel):
     topic: str | None = None
 
 
+def _read_manifest(folder: Path) -> Any:
+    """Parse the showroom.yaml of a prototype folder.
+
+    Only a regular file is read, never through a symlink, and at most
+    :data:`_MAX_MANIFEST_BYTES`: its fields can go to the image model, so they must come from
+    inside the folder.
+
+    :raises ManifestError: If no manifest can be read that way.
+    """
+    for name in MANIFEST_NAMES:
+        try:
+            fd = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            problem = (
+                "is a symlink" if exc.errno == errno.ELOOP else f"cannot be read: {exc.strerror}"
+            )
+            raise ManifestError([f"{name} {problem}"]) from exc
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ManifestError([f"{name} is not a regular file"])
+            data = handle.read(_MAX_MANIFEST_BYTES + 1)
+        if len(data) > _MAX_MANIFEST_BYTES:
+            raise ManifestError([f"{name} is larger than {_MAX_MANIFEST_BYTES} bytes"])
+        return yaml.safe_load(data)
+    raise ManifestError(["no showroom.yaml"])
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """Write through a temporary file in the same folder, then rename it over ``path``.
+
+    The rename replaces a symlink at ``path`` instead of writing to the file it points to.
+    """
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.chmod(temp, 0o644)  # mkstemp creates the file for the owner only
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
 def _accent_argument(value: str) -> str:
     """Check the --accent value: a colour like ``#a78bfa``."""
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
@@ -508,10 +558,13 @@ def _accent_argument(value: str) -> str:
     return value
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> int:
     """Write ``<id>.gif`` and ``<id>.png`` for each prototype folder.
 
+    A folder that fails is reported on stderr, and the other folders are still written.
+
     :param argv: Command line arguments; defaults to ``sys.argv[1:]``.
+    :returns: 0 if every folder worked, else 1.
     """
     parser = argparse.ArgumentParser(
         prog="python -m showroom.agent.preview", description="Make animated project previews."
@@ -531,21 +584,29 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--ai needs OPENAI_API_KEY")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args.out.mkdir(parents=True, exist_ok=True)
+    failed = 0
     for folder in args.folders:
-        data = yaml.safe_load(find_manifest(folder).read_text(encoding="utf-8"))
-        fields = _ManifestFields.model_validate(data)
-        preview = make_preview(
-            fields.id,
-            fields.name,
-            fields.one_liner,
-            fields.topic,
-            accent=args.accent,
-            use_ai=args.ai,
-        )
-        (args.out / f"{fields.id}.gif").write_bytes(preview.gif)
-        (args.out / f"{fields.id}.png").write_bytes(preview.png)
-        print(f"{fields.id}: {preview.source}, GIF {len(preview.gif)} B, PNG {len(preview.png)} B")
+        try:
+            fields = _ManifestFields.model_validate(_read_manifest(folder))
+            preview = make_preview(
+                fields.id,
+                fields.name,
+                fields.one_liner,
+                fields.topic,
+                accent=args.accent,
+                use_ai=args.ai,
+            )
+            _write_atomic(args.out / f"{fields.id}.gif", preview.gif)
+            _write_atomic(args.out / f"{fields.id}.png", preview.png)
+        except (ManifestError, ValidationError, yaml.YAMLError, OSError) as exc:
+            print(f"{folder}: {exc}", file=sys.stderr)
+            failed += 1
+        else:
+            print(
+                f"{fields.id}: {preview.source}, GIF {len(preview.gif)} B, PNG {len(preview.png)} B"
+            )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
