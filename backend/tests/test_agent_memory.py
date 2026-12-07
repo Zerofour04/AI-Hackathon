@@ -14,6 +14,7 @@ from semvec.compliance.certificates import DeletionCertificate, verify_certifica
 
 from showroom import store
 from showroom.agent import LiteralFact, OpenAIEmbedder, StoreMemoryStorage, VisitorMemory
+from showroom.agent.memory import stored_turns
 from showroom.db import connect
 
 
@@ -270,6 +271,15 @@ def test_legacy_plain_text_summary_seeds_memory(conn):
     new_memory(conn).record_turn(visitor_id, "user", "I am back.")
     context = new_memory(conn).build_context(visitor_id, "SAP?")
     assert context.turn_count == 2 and "Asked about SAP integration." in context.prompt_block
+
+
+def test_a_turn_that_utf8_cannot_encode_is_read_as_plain_text():
+    """An escaped lone surrogate would break the next model request: plain-text fallback."""
+    envelope = {"format": "semvec-v1", "state_b64": "AAAA", "literals": []}
+    payload = json.dumps(envelope | {"baseline_turns": ["user: hi \ud800"]})  # escaped as ASCII
+    turns = stored_turns(payload)
+    assert turns == [f"memory: {payload}"]
+    "\n".join(turns).encode()  # no UnicodeEncodeError
 
 
 def test_corrupt_envelope_raises(conn):
