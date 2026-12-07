@@ -11,6 +11,7 @@ import { useProjects } from '../data/useProjects'
 import { DiagramViewer } from '../diagrams/DiagramViewer'
 import { SpaceView } from '../space/SpaceView'
 import { SubmitDialog } from '../submit/SubmitDialog'
+import { privateSubmissionFromHash } from '../submit/privateLink'
 import { DetailPanel } from './DetailPanel'
 import { EventInfoCard } from './EventInfoCard'
 import { WelcomeDialog } from './WelcomeDialog'
@@ -26,16 +27,22 @@ export function ShowroomShell() {
   const { projects, topics, topicColor, loading, backendOnline } = useProjects()
   const { state, run, setSearch } = useShowroom(projects)
   const [chatCollapsed, setChatCollapsed] = useState(false)
-  const [submitOpen, setSubmitOpen] = useState(openedToAdd)
+  // A private link (#submission=…&token=…) reopens a submission in the same dialog.
+  const [reopen, setReopen] = useState(() => privateSubmissionFromHash(window.location.hash))
+  const [submitOpen, setSubmitOpen] = useState(() => openedToAdd() || reopen !== null)
   const [submitted, setSubmitted] = useState<string[]>([])
-  // A visitor who came to add a prototype skips the welcome screen. It is not marked as seen, so it shows next time.
-  const [welcomeOpen, setWelcomeOpen] = useState(() => !openedToAdd() && !welcomeAlreadySeen())
+  // A visitor who came to add a prototype, or with a private link, skips the welcome screen.
+  // It is not marked as seen, so it shows next time.
+  const [welcomeOpen, setWelcomeOpen] = useState(() => !openedToAdd() && reopen === null && !welcomeAlreadySeen())
 
-  // Drop add=1 from the address once the dialog is open, so that a reload does not open it again.
+  // Clean the address once the dialog is open: a reload must not open it again, and the
+  // edit token of a private link must not stay in the address bar.
   useEffect(() => {
     const url = new URL(window.location.href)
-    if (url.searchParams.get('add') !== '1') return
+    const fromLink = privateSubmissionFromHash(url.hash) !== null
+    if (url.searchParams.get('add') !== '1' && !fromLink) return
     url.searchParams.delete('add')
+    if (fromLink) url.hash = ''
     history.replaceState(history.state, '', url)
   }, [])
 
@@ -102,7 +109,11 @@ export function ShowroomShell() {
           submitted={submitted}
           onSubmitted={(url) => setSubmitted((s) => [...s, url])}
           run={run}
-          onClose={() => setSubmitOpen(false)}
+          reopen={reopen}
+          onClose={() => {
+            setSubmitOpen(false)
+            setReopen(null)
+          }}
         />
       )}
     </div>
