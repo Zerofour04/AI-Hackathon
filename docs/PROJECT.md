@@ -1,6 +1,7 @@
 # AI Showroom Agent — Project Spec
 
 > Hackathon challenge: build an agent that can demo any prototype that ships a showroom manifest, answer follow-up questions honestly, and recognise returning visitors.
+> The original task is in [CHALLENGE.md](CHALLENGE.md) ([Google Doc](https://docs.google.com/document/d/1ZlHV3YVOawiB7jIwECmJ2A__BzDvr_KrQujWudFYFXc/edit?tab=t.0)).
 
 ## 1. Goal
 

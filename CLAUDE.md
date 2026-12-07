@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-AI Showroom Agent, a hackathon project. The full spec is in `docs/PROJECT.md`: read it before making larger changes.
+AI Showroom Agent, a hackathon project. The original challenge is in `docs/CHALLENGE.md`. The full spec is in `docs/PROJECT.md`: read it before making larger changes.
 
 ## Language
 
