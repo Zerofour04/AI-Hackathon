@@ -42,8 +42,24 @@ steps:
 
 # What the prototype can NOT do. The agent states these openly.
 limits:
-  - Example: no SAP integration yet.
+  - "Example: no SAP integration yet."
 
 docs:
   readme: README.md
   faq: FAQ.md
+
+# Project card for the showroom frontend (all optional)
+topic: Finance                 # category, used for filtering
+size: 3 people
+goal: One or two sentences on what the project wants to achieve.
+challenges:
+  - What was hard?
+learnings:
+  - What did you learn?
+links:
+  - label: GitHub
+    url: https://github.com/your-org/your-repo
+contacts:
+  - name: Your Name
+    role: Developer
+    email: you@example.org

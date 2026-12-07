@@ -42,6 +42,17 @@ class Team(_Strict):
     contact: str | None = None
 
 
+class Link(_Strict):
+    label: str = Field(min_length=1, max_length=100)
+    url: HttpUrl
+
+
+class Contact(_Strict):
+    name: str = Field(min_length=1, max_length=100)
+    role: str | None = Field(default=None, max_length=100)
+    email: str | None = Field(default=None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+
+
 class Demo(_Strict):
     mode: Literal["live", "captured"]
     url: HttpUrl | None = None
@@ -92,6 +103,15 @@ class Manifest(_Strict):
     steps: list[Step] = Field(min_length=3, max_length=5)
     limits: list[str] = Field(min_length=1)
     docs: Docs = Docs()
+
+    # Project card fields for the showroom frontend (GET /api/projects)
+    topic: str | None = Field(default=None, max_length=60, description="Category, e.g. Finance")
+    size: str | None = Field(default=None, max_length=60, description="e.g. '3 people'")
+    goal: str | None = Field(default=None, max_length=1000, description="Defaults to one_liner")
+    challenges: list[str] = Field(default=[], max_length=10)
+    learnings: list[str] = Field(default=[], max_length=10)
+    links: list[Link] = Field(default=[], max_length=10)
+    contacts: list[Contact] = Field(default=[], max_length=10)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "Manifest":

@@ -7,11 +7,11 @@ Changes here must be agreed with the agent and frontend owners.
 import mimetypes
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from .manifest.schema import Manifest
+from .manifest.schema import Contact, Link, Manifest
 
 
 class Document(BaseModel):
@@ -171,3 +171,84 @@ class SubmissionCreated(SubmissionView):
     edit_token: str = Field(
         description="Shown only once. Send as X-Edit-Token to view, edit and publish."
     )
+
+
+# --- Projects (showroom frontend) ---------------------------------------------
+
+
+class Project(BaseModel):
+    """A published prototype as a project card for the showroom frontend."""
+
+    id: str
+    title: str
+    topic: str | None
+    size: str | None
+    goal: str
+    challenges: list[str]
+    learnings: list[str]
+    links: list[Link]
+    contacts: list[Contact]
+
+    @classmethod
+    def from_manifest(cls, m: Manifest) -> "Project":
+        contacts = m.contacts or [Contact(name=m.team.name, role="Team", email=m.team.contact)]
+        return cls(
+            id=m.id,
+            title=m.name,
+            topic=m.topic,
+            size=m.size,
+            goal=m.goal or m.one_liner,
+            challenges=m.challenges,
+            learnings=m.learnings,
+            links=m.links,
+            contacts=contacts,
+        )
+
+
+# --- Agent commands (agent controls the visitor's showroom UI) ----------------
+
+
+class HighlightPayload(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=20)
+
+
+class FilterPayload(BaseModel):
+    topic: str | None = Field(description="null clears the filter")
+
+
+class ProjectPayload(BaseModel):
+    id: str
+
+
+class HighlightCommand(BaseModel):
+    type: Literal["highlight"]
+    payload: HighlightPayload
+
+
+class FilterCommand(BaseModel):
+    type: Literal["filter"]
+    payload: FilterPayload
+
+
+class OpenDetailCommand(BaseModel):
+    type: Literal["openDetail"]
+    payload: ProjectPayload
+
+
+class StartTourCommand(BaseModel):
+    type: Literal["startTour"]
+    payload: ProjectPayload
+
+
+NewCommand = Annotated[
+    HighlightCommand | FilterCommand | OpenDetailCommand | StartTourCommand,
+    Field(discriminator="type"),
+]
+
+
+class AgentCommand(BaseModel):
+    id: int = Field(description="Increasing; pass the last seen id as ?after= when polling.")
+    session_id: str
+    type: Literal["highlight", "filter", "openDetail", "startTour"]
+    payload: dict
+    created_at: datetime

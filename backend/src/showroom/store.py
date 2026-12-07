@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from .db import Connection
 from .manifest.schema import Manifest
 from .models import (
+    AgentCommand,
     AssetFile,
     ContextBundle,
     CreateDemo,
@@ -15,6 +16,7 @@ from .models import (
     Diagram,
     Document,
     Memory,
+    Project,
     PrototypeSummary,
     Source,
     Visitor,
@@ -294,3 +296,59 @@ def _demo(row: dict) -> Demo:
         position=row["position"],
         created_at=datetime.fromisoformat(created_at),
     )
+
+
+# --- Projects -----------------------------------------------------------------
+
+
+def list_projects(conn: Connection, topic: str | None = None) -> list[Project]:
+    rows = conn.execute("SELECT manifest_json FROM prototypes ORDER BY name").fetchall()
+    projects = [
+        Project.from_manifest(Manifest.model_validate_json(r["manifest_json"])) for r in rows
+    ]
+    if topic:
+        projects = [p for p in projects if (p.topic or "").casefold() == topic.casefold()]
+    return projects
+
+
+def list_topics(conn: Connection) -> list[str]:
+    topics = {p.topic for p in list_projects(conn) if p.topic}
+    return sorted(topics, key=str.casefold)
+
+
+# --- Agent commands -----------------------------------------------------------
+
+
+def add_command(conn: Connection, session_id: str, type_: str, payload: dict) -> AgentCommand:
+    created_at = _now()
+    with conn.transaction(lock=f"commands:{session_id}"):
+        conn.execute(
+            "INSERT INTO agent_commands (session_id, type, payload_json, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (session_id, type_, json.dumps(payload), created_at.isoformat()),
+        )
+        row = conn.execute(
+            "SELECT MAX(id) AS id FROM agent_commands WHERE session_id = ?", (session_id,)
+        ).fetchone()
+    return AgentCommand(
+        id=row["id"], session_id=session_id, type=type_, payload=payload, created_at=created_at
+    )
+
+
+def list_commands(
+    conn: Connection, session_id: str, after: int = 0, limit: int = 50
+) -> list[AgentCommand]:
+    rows = conn.execute(
+        "SELECT * FROM agent_commands WHERE session_id = ? AND id > ? ORDER BY id LIMIT ?",
+        (session_id, after, limit),
+    ).fetchall()
+    return [
+        AgentCommand(
+            id=r["id"],
+            session_id=r["session_id"],
+            type=r["type"],
+            payload=json.loads(r["payload_json"]),
+            created_at=datetime.fromisoformat(r["created_at"]),
+        )
+        for r in rows
+    ]

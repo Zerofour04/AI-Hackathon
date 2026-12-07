@@ -255,6 +255,53 @@ class HarvestResult(BaseModel):
 Plug it in with the env var `HARVESTER=showroom.agent.harvest:harvest` (module:function).
 Until then `basic_harvest` is used, which only works for repos that already contain a `showroom.yaml`.
 
+### Projects (showroom cards)
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/projects?topic=` | All published projects as cards, optionally filtered by topic |
+| GET | `/api/projects/{id}` | One project |
+| GET | `/api/topics` | All topics, e.g. for filter buttons |
+
+```json
+{
+  "id": "invoice-ai",
+  "title": "Invoice AI",
+  "topic": "Finance",
+  "size": "3 people",
+  "goal": "Reads line items from PDF invoices ...",
+  "challenges": ["..."],
+  "learnings": ["..."],
+  "links": [{ "label": "GitHub", "url": "https://..." }],
+  "contacts": [{ "name": "Team Ledger", "role": "Team", "email": "ledger-team@example.org" }]
+}
+```
+
+The fields come from the manifest (`topic`, `size`, `goal`, `challenges`, `learnings`, `links`,
+`contacts`, all optional; `title` = `name`; `goal` falls back to `one_liner`; `contacts` falls back
+to `team`). The harvester fills them, the team reviews them before publishing.
+
+### Agent commands
+
+The agent controls the visitor's showroom UI with commands stored per session
+(`session_id` = a UUID the frontend creates per visitor tab).
+
+| Type | Payload | Frontend action |
+|---|---|---|
+| `highlight` | `{ "ids": ["invoice-ai", ...] }` | Highlight these project cards |
+| `filter` | `{ "topic": "Finance" }` or `{ "topic": null }` | Filter cards by topic / clear filter |
+| `openDetail` | `{ "id": "invoice-ai" }` | Open the project's detail view |
+| `startTour` | `{ "id": "invoice-ai" }` | Start the guided tour of the project |
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/sessions/{session_id}/commands?after={last_id}` | New commands, oldest first. The frontend polls this (e.g. every second) |
+| POST | `/api/sessions/{session_id}/commands` | Issue a command (`X-Admin-Token`; for tests and external agents) |
+
+Inside the backend the agent calls `showroom.commands.issue_command(conn, session_id, command)`.
+Every command is validated: unknown project ids or topics are rejected with a `CommandError`
+whose message lists the valid values, so the agent can correct itself.
+
 ### Demo material
 
 Every prototype can have any number of demo items besides its tour steps: videos, slides,

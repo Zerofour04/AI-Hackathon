@@ -44,3 +44,21 @@ limits:
 docs:
   readme: README.md
   faq: FAQ.md
+
+# Project card for the showroom frontend
+topic: Finance
+size: 3 people
+goal: Reads line items from PDF invoices and flags unusual amounts before they are booked.
+challenges:
+  - Table layouts differ a lot between suppliers.
+  - Amounts with different decimal separators.
+learnings:
+  - A fixed output schema makes extraction much more reliable.
+  - Showing the source position of each value builds trust with accountants.
+links:
+  - label: GitHub
+    url: https://github.com/Zerofour04/AI-Hackathon/tree/main/prototypes/invoice-ai
+contacts:
+  - name: Team Ledger
+    role: Team
+    email: ledger-team@example.org

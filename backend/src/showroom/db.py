@@ -65,6 +65,17 @@ CREATE TABLE IF NOT EXISTS demos (
 );
 CREATE INDEX IF NOT EXISTS demos_prototype ON demos(prototype_id, position);
 
+-- Commands from the agent to one visitor's showroom UI (highlight, filter, openDetail,
+-- startTour). The frontend polls them per session.
+CREATE TABLE IF NOT EXISTS agent_commands (
+    id           {serial},
+    session_id   TEXT NOT NULL,
+    type         TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_commands_session ON agent_commands(session_id, id);
+
 CREATE TABLE IF NOT EXISTS visitors (
     id         TEXT PRIMARY KEY,
     consent    INTEGER NOT NULL,

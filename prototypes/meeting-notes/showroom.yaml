@@ -41,3 +41,21 @@ limits:
 docs:
   readme: README.md
   faq: FAQ.md
+
+# Project card for the showroom frontend
+topic: Productivity
+size: 2 people
+goal: Turns meeting recordings into a short summary with decisions and to-dos per person.
+challenges:
+  - Telling speakers apart in recordings with poor audio.
+  - Keeping summaries short without losing decisions.
+learnings:
+  - Asking for decisions and to-dos separately gives better results than one summary prompt.
+  - Users want to see the transcript passage behind each to-do.
+links:
+  - label: GitHub
+    url: https://github.com/Zerofour04/AI-Hackathon/tree/main/prototypes/meeting-notes
+contacts:
+  - name: Team Minutes
+    role: Team
+    email: minutes-team@example.org
