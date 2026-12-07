@@ -165,6 +165,8 @@ _HTML_IMAGE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _HTML_ATTRIBUTE = re.compile(r"""(?<![\w-])(src|alt)\s*=\s*["']([^"']*)["']""", re.IGNORECASE)
 _HEADING_LINE = re.compile(r"^#.*", re.MULTILINE)
 _LONG_RUN = re.compile(r"[ \t]{8,}|#{8,}")
+# Sentence starts that a doc may lack, but that never name a thing.
+_NEVER_NAMES = set("a an the it its this these they their we our you your".split())
 _WORD = re.compile(r"[^\W_]+")  # letters and digits: "_x_" and "a_b" hold the words x, a, b
 _LINK_TARGET = re.compile(r"\]\([^)]*\)")
 _URL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
@@ -352,9 +354,10 @@ def harvest_directory(
     image_files = {image.path: repo_dir / image.path for image in images}
     image_files = image_files or {PLACEHOLDER.name: PLACEHOLDER}
     image_paths = list(image_files)
-    # The lookup takes up to AUTHORS_BUDGET_S: only if a full model call still fits after it.
+    # The lookup (with the opt-in people search) runs only if a full model call still fits after it.
+    lookup_s = AUTHORS_BUDGET_S + (people.BUDGET_S if people.enabled() else 0.0)
     authors = []
-    if find_authors and deadline - time.monotonic() >= AUTHORS_BUDGET_S + LLM_TIMEOUT_S:
+    if find_authors and deadline - time.monotonic() >= lookup_s + LLM_TIMEOUT_S:
         authors = find_authors()
     prompt = _prompt(ref, documents, images, _manifest_note(manifest_text, manifest_problems))
     finish = functools.partial(
@@ -656,10 +659,12 @@ class _Evidence:
             return None
         quote = _words(_LINK_TARGET.sub("]", value.get("quote") or ""))
         words = quote.split()
+        names, starts = _names_and_numbers(text)
         if (
             MIN_QUOTE_WORDS <= len(words) <= MAX_QUOTE_WORDS
             and quote in self.words
-            and _names_and_numbers(text) <= set(words) | self.known
+            and names <= set(words) | self.known
+            and starts <= self.vocabulary | self.known
         ):
             return text
         self.dropped += 1
@@ -680,8 +685,13 @@ class _Evidence:
         return None
 
     def named(self, text: str) -> bool:
-        """True if every name and number in ``text`` occurs in the source."""
-        if _names_and_numbers(text) <= self.vocabulary | self.known:
+        """True if every name and number in ``text`` occurs in the source.
+
+        Unlike :meth:`claim`, a capitalised word at a sentence start needs no evidence: steps
+        start with verbs that the docs write in another form ("Read" for "reads").
+        """
+        names, _ = _names_and_numbers(text)
+        if names <= self.vocabulary | self.known:
             return True
         self.dropped += 1
         return False
@@ -702,22 +712,26 @@ def _words(text: str) -> str:
     return f" {' '.join(_WORD.findall(text.casefold()))} "
 
 
-def _names_and_numbers(text: str) -> set[str]:
-    """The casefolded words of ``text`` that hold a digit or a capital letter.
+def _names_and_numbers(text: str) -> tuple[set[str], set[str]]:
+    """The casefolded words of ``text`` that can be names or numbers.
 
-    These are the names, acronyms and numbers. A capital first letter at the start of a
-    sentence does not count.
+    :returns: The words with a digit or a capital letter (not counting the first letter of a
+        sentence), and the other words that start a sentence with a capital letter: most are
+        common words, but one can be a name, as in "Slack alerts are included".
     """
-    found: set[str] = set()
+    names: set[str] = set()
+    starts: set[str] = set()
     end = 0
     for match in _WORD.finditer(text):
         word = match.group()
-        starts_sentence = end == 0 or any(mark in text[end : match.start()] for mark in ".!?:")
+        starts_sentence = end == 0 or any(mark in text[end : match.start()] for mark in ".!?")
         end = match.end()
         rest = word[1:] if starts_sentence else word
         if any(char.isdigit() for char in word) or any(char.isupper() for char in rest):
-            found.add(word.casefold())
-    return found
+            names.add(word.casefold())
+        elif word[0].isupper() and word.casefold() not in _NEVER_NAMES:
+            starts.add(word.casefold())
+    return names, starts
 
 
 def _contacts(found: list[dict], authors: list[Author]) -> list[dict]:

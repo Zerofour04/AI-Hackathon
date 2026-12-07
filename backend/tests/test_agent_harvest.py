@@ -903,6 +903,11 @@ def test_claims_without_evidence_never_reach_the_draft(repo):
             claim("Needs SAP 4.0.", real),
         ],
         learnings=[claim("SAP is hard.", real)],
+        challenges=[  # a name at a sentence start or after a colon
+            claim("Slack alerts are included.", real),
+            claim("Sorts receipts into folders. Slack alerts included.", real),
+            claim("Works with: Slack", real),
+        ],
         steps=steps,
         links=[{"label": "SAP connector", "url": "https://sap.example.com"}],
         contacts=[{"name": "SAP Support", "role": None, "email": None}],
@@ -911,13 +916,13 @@ def test_claims_without_evidence_never_reach_the_draft(repo):
     result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments), save(arguments)))
 
     manifest = result.manifest
-    assert "SAP" not in json.dumps(manifest)
+    assert "SAP" not in json.dumps(manifest) and "Slack" not in json.dumps(manifest)
     assert '"quote"' not in json.dumps(manifest)
     assert manifest["one_liner"] == manifest["problem"] == "Not documented yet"
     assert manifest["goal"] is None
     assert manifest["audience"] == ["Accountants"]
     assert manifest["limits"] == ["Handwriting is not supported yet."]
-    assert manifest["learnings"] == []
+    assert manifest["learnings"] == manifest["challenges"] == []
     assert manifest["steps"][2]["explanation"] == "Not documented yet"
     assert validate_draft(manifest, [asset.path for asset in result.assets]) == []
 
@@ -931,14 +936,14 @@ def test_quotes_may_leave_out_link_targets_and_markup(repo):
     quote = "Submit a Pull Request to the original project"
     raw = "Submit [a Pull Request](https://example.org/pr) to the _original_ project"
     arguments = draft(
-        goal=claim("Practice a Pull Request.", quote),
-        challenges=[claim("Learning the Pull Request flow.", raw)],  # Markdown as written
+        goal=claim("Submit a Pull Request.", quote),
+        challenges=[claim("The Pull Request flow.", raw)],  # Markdown as written
     )
 
     result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments)))
 
-    assert result.manifest["goal"] == "Practice a Pull Request."
-    assert result.manifest["challenges"] == ["Learning the Pull Request flow."]
+    assert result.manifest["goal"] == "Submit a Pull Request."
+    assert result.manifest["challenges"] == ["The Pull Request flow."]
 
 
 def test_long_runs_in_headings_do_not_stall_the_harvest(tmp_path, monkeypatch):
@@ -954,3 +959,29 @@ def test_long_runs_in_headings_do_not_stall_the_harvest(tmp_path, monkeypatch):
 
     assert time.monotonic() - start < 2
     assert result.manifest["id"] == "meeting-notes"
+
+
+def test_a_claim_may_start_with_a_pronoun_that_the_docs_lack(repo):
+    """Words like "They" or "This" start many sentences and are never names."""
+    quote = "accountants lose hours sorting them"
+    arguments = draft(problem=claim("They lose hours sorting receipts.", quote))
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments)))
+
+    assert result.manifest["problem"] == "They lose hours sorting receipts."
+
+
+def test_authors_with_the_people_search_need_its_time_too(repo, monkeypatch):
+    """With HARVEST_PEOPLE_SEARCH the lookup can take 25 s more before the model call."""
+    monkeypatch.setattr(people, "enabled", lambda: True)
+    looked_up = []
+
+    harvest_directory(
+        repo,
+        REF,
+        llm=FakeLLM(save(draft())),
+        deadline=time.monotonic() + 80,  # enough for 20 s + 45 s, not for 25 s more
+        find_authors=lambda: looked_up.append(True) or [],
+    )
+
+    assert looked_up == []
