@@ -1,14 +1,13 @@
 """Read and write showroom data in SQLite."""
 
 import json
-import mimetypes
 import uuid
 from datetime import UTC, datetime
 
 from .db import Connection
-from .ingestion.extract import ExtractedPrototype
 from .manifest.schema import Manifest
 from .models import (
+    AssetFile,
     ContextBundle,
     CreateEvent,
     Diagram,
@@ -27,13 +26,16 @@ def _now() -> datetime:
 # --- Prototypes -------------------------------------------------------------
 
 
-def save_prototype(conn: Connection, extracted: ExtractedPrototype, source: Source) -> None:
+def save_prototype(
+    conn: Connection,
+    manifest: Manifest,
+    documents: list[Document],
+    diagrams: list[Diagram],
+    assets: list[AssetFile],
+    source: Source,
+) -> None:
     """Insert or fully replace a prototype with its documents, diagrams and assets."""
-    m = extracted.manifest
-    assets = [
-        (m.id, relative, _media_type(relative), source_file.read_bytes())
-        for relative, source_file in extracted.assets
-    ]
+    m = manifest
     with conn.transaction():
         conn.execute("DELETE FROM prototypes WHERE id = ?", (m.id,))
         conn.execute(
@@ -52,15 +54,15 @@ def save_prototype(conn: Connection, extracted: ExtractedPrototype, source: Sour
         )
         conn.executemany(
             "INSERT INTO documents (prototype_id, kind, path, content) VALUES (?, ?, ?, ?)",
-            [(m.id, d.kind, d.path, d.content) for d in extracted.documents],
+            [(m.id, d.kind, d.path, d.content) for d in documents],
         )
         conn.executemany(
             "INSERT INTO diagrams (prototype_id, title, source_path, mermaid) VALUES (?, ?, ?, ?)",
-            [(m.id, d.title, d.source_path, d.mermaid) for d in extracted.diagrams],
+            [(m.id, d.title, d.source_path, d.mermaid) for d in diagrams],
         )
         conn.executemany(
             "INSERT INTO assets (prototype_id, path, media_type, content) VALUES (?, ?, ?, ?)",
-            assets,
+            [(m.id, a.path, a.media_type, a.content) for a in assets],
         )
 
 
@@ -75,10 +77,6 @@ def get_asset(conn: Connection, prototype_id: str, path: str) -> tuple[str, byte
         (prototype_id, path),
     ).fetchone()
     return (row["media_type"], bytes(row["content"])) if row else None
-
-
-def _media_type(path: str) -> str:
-    return mimetypes.guess_type(path)[0] or "application/octet-stream"
 
 
 def list_prototypes(conn: Connection) -> list[PrototypeSummary]:

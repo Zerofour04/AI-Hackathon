@@ -28,6 +28,7 @@ The backend's job is to **collect, store and serve enough data** about each prot
   - captured material (screenshots/slides) referenced by the manifest
 - Store everything in SQLite with the source commit SHA and extraction time, so data can be re-extracted when the repo changes.
 - Expose a **context bundle** per prototype, e.g. `GET /prototypes/{id}/context`, that contains everything the agent needs: manifest, docs, diagrams, limits, steps, anchors. This bundle is the handover to the agent: Alex builds the OpenAI calls on top of it, the backend does not call OpenAI for answering questions.
+- **Self-service submissions:** anyone submits a GitHub URL (`/api/submissions`); Alex's harvester (`HARVESTER` env var, interface in `backend/src/showroom/harvest.py`) fetches the repo and fills a draft dataset with AI; the team edits and publishes it. See `docs/PROJECT.md` §8.
 - Also store visitor memory and events (see `docs/PROJECT.md` §6–7) and expose them to the agent and frontend.
 
 ## Stack

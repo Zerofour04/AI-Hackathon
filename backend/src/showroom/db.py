@@ -57,6 +57,31 @@ CREATE TABLE IF NOT EXISTS memory (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS submissions (
+    id              TEXT PRIMARY KEY,
+    github_url      TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('draft', 'failed', 'published')),
+    manifest_json   TEXT NOT NULL,
+    documents_json  TEXT NOT NULL,
+    diagrams_json   TEXT NOT NULL,
+    commit_sha      TEXT,
+    error           TEXT,
+    prototype_id    TEXT,
+    edit_token_hash TEXT NOT NULL,
+    ip_hash         TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS submissions_ip ON submissions(ip_hash, created_at);
+
+CREATE TABLE IF NOT EXISTS submission_assets (
+    submission_id TEXT NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+    path          TEXT NOT NULL,
+    media_type    TEXT NOT NULL,
+    content       {blob} NOT NULL,
+    PRIMARY KEY (submission_id, path)
+);
+
 -- Events intentionally have no foreign key to prototypes: re-ingesting a
 -- prototype must not wipe its analytics. Deleting a visitor removes their events.
 CREATE TABLE IF NOT EXISTS events (

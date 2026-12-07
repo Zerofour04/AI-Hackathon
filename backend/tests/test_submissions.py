@@ -1,0 +1,116 @@
+import pytest
+
+from showroom.harvest import HarvestError, HarvestResult
+from showroom.models import AssetFile
+
+URL = "https://github.com/team/meeting-bot"
+
+DRAFT = {
+    "id": "meeting-bot",
+    "name": "Meeting Bot",
+    "one_liner": "Summarises meetings.",
+    "problem": "Notes get lost.",
+    "audience": ["team leads"],
+    "team": {"name": "Team Bot"},
+    "demo": {"mode": "captured"},
+    "steps": [
+        {"id": f"s{i}", "title": f"Step {i}", "explanation": "x", "image": f"shots/{i}.png"}
+        for i in range(3)
+    ],
+    # "limits" missing on purpose: the team has to fill them in before publishing
+}
+
+
+def fake_harvester(url: str) -> HarvestResult:
+    if "broken" in url:
+        raise HarvestError("repository not found")
+    return HarvestResult(
+        manifest=DRAFT,
+        documents=[{"kind": "readme", "path": "README.md", "content": "# Meeting Bot"}],
+        diagrams=[],
+        assets=[
+            AssetFile(path=f"shots/{i}.png", media_type="image/png", content=b"\x89PNG")
+            for i in range(3)
+        ],
+        commit_sha="abc123",
+    )
+
+
+@pytest.fixture
+def api(client):
+    client.app.state.harvester = fake_harvester
+    return client
+
+
+def submit(api, url=URL):
+    return api.post("/api/submissions", json={"github_url": url})
+
+
+def test_submit_edit_publish(api):
+    created = submit(api)
+    assert created.status_code == 201
+    body = created.json()
+    assert body["status"] == "draft"
+    assert any(p.startswith("limits") for p in body["problems"])
+    headers = {"X-Edit-Token": body["edit_token"]}
+    sid = body["id"]
+
+    # Not published yet: blocked by the missing limits, and not visible in the showroom
+    assert api.post(f"/api/submissions/{sid}/publish", headers=headers).status_code == 422
+    assert "meeting-bot" not in {p["id"] for p in api.get("/api/prototypes").json()}
+
+    # The team fills in the limits
+    edited = DRAFT | {"limits": ["English meetings only."]}
+    updated = api.put(f"/api/submissions/{sid}", json={"manifest": edited}, headers=headers)
+    assert updated.json()["problems"] == []
+
+    published = api.post(f"/api/submissions/{sid}/publish", headers=headers)
+    assert published.status_code == 200
+    assert published.json()["status"] == "published"
+
+    context = api.get("/api/prototypes/meeting-bot/context").json()
+    assert context["source"]["url"] == URL
+    assert context["source"]["commit_sha"] == "abc123"
+    assert context["documents"][0]["content"] == "# Meeting Bot"
+    assert api.get("/api/assets/meeting-bot/shots/0.png").content == b"\x89PNG"
+
+
+def test_edit_token_is_required(api):
+    sid = submit(api).json()["id"]
+    assert api.get(f"/api/submissions/{sid}").status_code == 404
+    assert api.get(f"/api/submissions/{sid}", headers={"X-Edit-Token": "wrong"}).status_code == 404
+
+
+def test_failed_harvest_is_reported(api):
+    body = submit(api, "https://github.com/team/broken").json()
+    assert body["status"] == "failed"
+    assert body["error"] == "repository not found"
+
+
+def test_invalid_url_is_rejected(api):
+    assert submit(api, "https://example.com/not-github").status_code == 400
+
+
+def test_cannot_take_over_an_existing_prototype_id(api):
+    body = submit(api).json()
+    draft = DRAFT | {"id": "invoice-ai", "limits": ["x"]}  # used by a seeded prototype
+    headers = {"X-Edit-Token": body["edit_token"]}
+    api.put(f"/api/submissions/{body['id']}", json={"manifest": draft}, headers=headers)
+    response = api.post(f"/api/submissions/{body['id']}/publish", headers=headers)
+    assert response.status_code == 409
+
+
+def test_missing_image_blocks_publishing(api):
+    body = submit(api).json()
+    steps = [dict(s) for s in DRAFT["steps"]]
+    steps[0]["image"] = "shots/missing.png"
+    draft = DRAFT | {"steps": steps, "limits": ["x"]}
+    headers = {"X-Edit-Token": body["edit_token"]}
+    view = api.put(f"/api/submissions/{body['id']}", json={"manifest": draft}, headers=headers)
+    assert any("missing.png" in p for p in view.json()["problems"])
+
+
+def test_rate_limit_per_ip(api):
+    for _ in range(5):
+        assert submit(api).status_code == 201
+    assert submit(api).status_code == 429

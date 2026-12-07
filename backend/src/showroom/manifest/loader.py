@@ -33,7 +33,7 @@ def parse_manifest(path: Path) -> Manifest:
     try:
         return Manifest.model_validate(data)
     except ValidationError as exc:
-        raise ManifestError([_format_error(e) for e in exc.errors()]) from exc
+        raise ManifestError([format_validation_error(e) for e in exc.errors()]) from exc
 
 
 def load_manifest(repo_dir: Path) -> Manifest:
@@ -45,7 +45,7 @@ def load_manifest(repo_dir: Path) -> Manifest:
     return manifest
 
 
-def _format_error(error: dict) -> str:
+def format_validation_error(error: dict) -> str:
     location = ".".join(str(part) for part in error["loc"])
     message = error["msg"].removeprefix("Value error, ")
     return f"{location}: {message}" if location else message

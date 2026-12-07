@@ -4,7 +4,9 @@
 Changes here must be agreed with the agent and frontend owners.
 """
 
+import mimetypes
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -24,6 +26,19 @@ class Diagram(BaseModel):
     title: str | None
     source_path: str
     mermaid: str
+
+
+class AssetFile(BaseModel):
+    """An image of a captured demo, addressed by its path in the repository."""
+
+    path: str
+    media_type: str
+    content: bytes
+
+    @classmethod
+    def from_file(cls, path: str, file: Path) -> "AssetFile":
+        media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        return cls(path=path, media_type=media_type, content=file.read_bytes())
 
 
 class Source(BaseModel):
@@ -94,3 +109,37 @@ class CreateEvent(BaseModel):
     visitor_id: str | None = None
     step_id: str | None = None
     payload: dict = {}
+
+
+# --- Submissions (self-service onboarding) -----------------------------------
+
+SubmissionStatus = Literal["draft", "failed", "published"]
+
+
+class CreateSubmission(BaseModel):
+    github_url: str = Field(examples=["https://github.com/team/prototype"])
+
+
+class UpdateSubmission(BaseModel):
+    manifest: dict = Field(description="The full edited draft (showroom.yaml content).")
+
+
+class SubmissionView(BaseModel):
+    id: str
+    github_url: str
+    status: SubmissionStatus
+    manifest: dict = Field(description="Draft dataset, filled by the AI harvester.")
+    problems: list[str] = Field(description="What must be fixed before publishing.")
+    error: str | None = Field(description="Why the harvest failed (status 'failed').")
+    prototype_id: str | None = Field(description="Set once published.")
+    documents: list[Document]
+    diagrams: list[Diagram]
+    assets: list[str] = Field(description="Paths of harvested images.")
+    created_at: datetime
+    updated_at: datetime
+
+
+class SubmissionCreated(SubmissionView):
+    edit_token: str = Field(
+        description="Shown only once. Send as X-Edit-Token to view, edit and publish."
+    )

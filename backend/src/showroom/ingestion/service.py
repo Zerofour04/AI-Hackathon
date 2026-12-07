@@ -9,7 +9,7 @@ from .. import store
 from ..config import Settings
 from ..db import Connection
 from ..manifest.loader import ManifestError
-from ..models import Source
+from ..models import AssetFile, Source
 from .extract import extract_from_directory
 from .github import GitHubClient, GitHubError, parse_github_url
 
@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 def ingest_local(conn: Connection, repo_dir: Path, settings: Settings) -> str:
     extracted = extract_from_directory(repo_dir)
     source = Source(kind="local", url=None, extracted_at=datetime.now(UTC))
-    store.save_prototype(conn, extracted, source)
+    _save(conn, extracted, source)
     return extracted.manifest.id
 
 
@@ -58,7 +58,7 @@ def ingest_github(
                 commit_sha=sha,
                 extracted_at=datetime.now(UTC),
             )
-            store.save_prototype(conn, extracted, source)
+            _save(conn, extracted, source)
             return prototype_id, True
     finally:
         client.close()
@@ -82,3 +82,10 @@ def _find_by_url(conn: Connection, url: str) -> tuple[str, str | None] | None:
         "SELECT id, commit_sha FROM prototypes WHERE source_url = ?", (url,)
     ).fetchone()
     return (row["id"], row["commit_sha"]) if row else None
+
+
+def _save(conn: Connection, extracted, source: Source) -> None:
+    assets = [AssetFile.from_file(relative, path) for relative, path in extracted.assets]
+    store.save_prototype(
+        conn, extracted.manifest, extracted.documents, extracted.diagrams, assets, source
+    )

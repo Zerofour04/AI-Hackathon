@@ -222,6 +222,38 @@ Changes to this section must be agreed by all three owners (see `CLAUDE.md`).
 | POST | `/api/events` | `{ prototype_id, type, visitor_id?, step_id?, payload? }` |
 | POST | `/api/chat` | Chat turn, streamed (see below). **Not built yet** |
 
+### Self-service submissions (frontend: Sunny, harvester: Alex)
+
+Anyone can add a prototype with just its GitHub URL. A harvester fetches the repository and fills
+a draft dataset (the content of a `showroom.yaml`) with AI. The submitting team reviews and edits
+the draft, then publishes it. Drafts are not visible in the showroom until published.
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/submissions` | `{ "github_url": ... }`, public, max. 5 per IP and hour. Returns the draft plus `edit_token` (shown only once; keep it, e.g. in localStorage) |
+| GET | `/api/submissions/{id}` | Draft (`manifest`), `problems` that block publishing, `documents`, `diagrams`, `assets`. Header `X-Edit-Token` |
+| PUT | `/api/submissions/{id}` | `{ "manifest": {...} }` replaces the draft with the team's edits; returns updated `problems` |
+| POST | `/api/submissions/{id}/publish` | Validates and publishes; afterwards the prototype is in `/api/prototypes`. 422 with `problems` if invalid, 409 if the id is taken |
+
+Status: `draft` → `published`, or `failed` with an `error` message if the harvest failed.
+Every AI-filled field is a suggestion: the UI should ask the team to check at least `limits` and `steps`.
+
+**Harvester interface (Alex)** — `backend/src/showroom/harvest.py`:
+
+```python
+def harvest(github_url: str) -> HarvestResult  # raise HarvestError("message for the team") on failure
+
+class HarvestResult(BaseModel):
+    manifest: dict             # draft showroom.yaml content; may be incomplete
+    documents: list[Document]  # README, FAQ, docs (kind: readme | faq | doc)
+    diagrams: list[Diagram]    # Mermaid diagrams
+    assets: list[AssetFile]    # images referenced by steps[].image (path, media_type, content)
+    commit_sha: str | None
+```
+
+Plug it in with the env var `HARVESTER=showroom.agent.harvest:harvest` (module:function).
+Until then `basic_harvest` is used, which only works for repos that already contain a `showroom.yaml`.
+
 ### Agent (Alex)
 
 The agent lives inside the backend (`backend/src/showroom/agent/`) and uses Python functions directly;

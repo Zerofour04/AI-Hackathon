@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     admin_token: str | None = None
     # Origins allowed to call the API from a browser (the Vite dev server by default).
     cors_origins: list[str] = ["http://localhost:5173"]
+    # Harvester for self-service submissions, as "<module>:<function>" (see showroom/harvest.py).
+    harvester: str = "showroom.harvest:basic_harvest"
+    # Public submissions allowed per IP address and hour.
+    submissions_per_hour: int = 5
     # Upper bound for a downloaded repository tarball.
     max_repo_bytes: int = 50 * 1024 * 1024
 
