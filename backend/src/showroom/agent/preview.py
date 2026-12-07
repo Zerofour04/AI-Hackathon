@@ -564,13 +564,14 @@ def _read_manifest(folder: Path) -> Any:
 def _write_atomic(path: Path, data: bytes) -> None:
     """Write through a temporary file in the same folder, then rename it over ``path``.
 
-    The rename replaces a symlink at ``path`` instead of writing to the file it points to.
+    The rename replaces a symlink at ``path`` instead of writing to the file it points to. The
+    file keeps the owner-only mode 0600 of :func:`tempfile.mkstemp`, so a private umask is never
+    widened.
     """
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        os.chmod(temp, 0o644)  # mkstemp creates the file for the owner only
         os.replace(temp, path)
     finally:
         if os.path.exists(temp):

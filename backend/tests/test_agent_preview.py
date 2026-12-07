@@ -2,7 +2,9 @@
 
 import base64
 import io
+import os
 import random
+import stat
 import struct
 from types import SimpleNamespace
 
@@ -346,3 +348,15 @@ def test_cli_continues_after_a_yaml_error(tmp_path, capsys, stub_render, value):
     assert main([*folders, "--out", str(tmp_path / "out")]) == 1
     assert sorted(path.name for path in (tmp_path / "out").iterdir()) == ["good.gif", "good.png"]
     assert "showroom.yaml is not valid YAML" in capsys.readouterr().err
+
+
+def test_cli_keeps_a_private_umask(tmp_path, stub_render):
+    """The outputs keep mkstemp's owner-only mode, so a private umask is never widened."""
+    write_manifest(tmp_path / "one", "one")
+    old_umask = os.umask(0o077)
+    try:
+        assert main([str(tmp_path / "one"), "--out", str(tmp_path / "out")]) == 0
+    finally:
+        os.umask(old_umask)
+    modes = {path.name: stat.S_IMODE(path.stat().st_mode) for path in (tmp_path / "out").iterdir()}
+    assert modes == {"one.gif": 0o600, "one.png": 0o600}
