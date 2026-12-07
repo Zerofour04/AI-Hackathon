@@ -1,26 +1,54 @@
 /**
- * Showroom shell: prototype switcher on top, demo pane on the left,
- * agent chat panel on the right. See docs/PROJECT.md §3.
+ * Showroom shell: header with search and topic filter, the space view (or the
+ * tour of one project) in the middle, the guide chat on the right.
+ * See docs/PROJECT.md §3.
  */
+import { useState } from 'react'
+import { useShowroom } from '../actions/useShowroom'
+import { ChatPanel } from '../chat/ChatPanel'
+import { TourView } from '../demo/TourView'
+import { useProjects } from '../data/useProjects'
+import { SpaceView } from '../space/SpaceView'
+import { DetailPanel } from './DetailPanel'
+import { Header } from './Header'
+
 export function ShowroomShell() {
+  const { projects, topics, topicColor, loading, backendOnline } = useProjects()
+  const { state, run, setSearch } = useShowroom(projects)
+  const [chatCollapsed, setChatCollapsed] = useState(false)
+
+  const byId = (id: string | null) => projects.find((p) => p.manifest.id === id)
+  const selected = byId(state.selectedId)
+  const tourProject = state.tour ? byId(state.tour.projectId) : undefined
+
   return (
-    <div className="flex h-screen flex-col bg-slate-50 text-slate-900">
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3">
-        <h1 className="text-lg font-semibold">AI Showroom</h1>
-        {/* TODO: prototype switcher (GET /api/prototypes) */}
-        <div className="text-sm text-slate-500">No prototype selected</div>
-      </header>
+    <div className="flex h-screen flex-col overflow-hidden">
+      <Header topics={topics} state={state} run={run} setSearch={setSearch} backendOnline={backendOnline} />
 
       <main className="flex min-h-0 flex-1">
-        <section className="flex min-w-0 flex-1 items-center justify-center p-4">
-          {/* TODO: LiveDemo (iframe + bridge) / CapturedDemo (image + overlay) */}
-          <p className="text-slate-400">Demo pane</p>
+        <section className="relative min-w-0 flex-1">
+          {state.tour && tourProject ? (
+            <TourView project={tourProject} tour={state.tour} color={topicColor(tourProject.meta.topic)} run={run} />
+          ) : (
+            <>
+              <SpaceView projects={projects} topics={topics} state={state} run={run} />
+              {selected && <DetailPanel project={selected} color={topicColor(selected.meta.topic)} run={run} />}
+              {loading && (
+                <div className="absolute bottom-4 left-4 rounded-full bg-white/5 px-3 py-1 text-xs text-slate-400">
+                  Loading prototypes…
+                </div>
+              )}
+            </>
+          )}
         </section>
 
-        <aside className="flex w-96 flex-col border-l border-slate-200 bg-white">
-          {/* TODO: ChatPanel (streaming, consent, delete my data) */}
-          <p className="p-4 text-slate-400">Agent chat</p>
-        </aside>
+        <ChatPanel
+          projects={projects}
+          state={state}
+          run={run}
+          collapsed={chatCollapsed}
+          onToggle={() => setChatCollapsed((c) => !c)}
+        />
       </main>
     </div>
   )

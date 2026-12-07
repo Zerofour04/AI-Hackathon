@@ -1,0 +1,251 @@
+/**
+ * Main showroom area: every project is a planet orbiting the sun of its topic.
+ * Size = project size, colour = topic. Hover shows the name, click opens the details.
+ */
+import { useMemo, useState, type KeyboardEvent } from 'react'
+import type { Command, ShowroomState } from '../actions/commands'
+import type { Project } from '../data/types'
+import type { Topic } from '../data/useProjects'
+import { layoutSystems, planetPosition, SUN_R, VIEW_H, VIEW_W, type PlanetLayout } from './layout'
+import { Starfield } from './Starfield'
+import { useOrbitClock } from './useOrbitClock'
+
+interface Props {
+  projects: Project[]
+  topics: Topic[]
+  state: ShowroomState
+  run: (...commands: Command[]) => void
+}
+
+const ZOOM = 1.9
+/** Zoom focus point, left of centre so the detail panel does not cover the planet. */
+const FOCUS = { x: VIEW_W * 0.36, y: VIEW_H * 0.5 }
+
+function matchesSearch(project: Project, search: string) {
+  const q = search.trim().toLowerCase()
+  if (!q) return true
+  const m = project.manifest
+  return [m.name, m.one_liner, m.problem, project.meta.topic, m.team.name]
+    .some((field) => field.toLowerCase().includes(q))
+}
+
+export function SpaceView({ projects, topics, state, run }: Props) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const { suns, planets } = useMemo(() => layoutSystems(projects, topics), [projects, topics])
+  const t = useOrbitClock(hoveredId !== null || state.selectedId !== null)
+
+  const selected = planets.find((p) => p.project.manifest.id === state.selectedId)
+  const zoomTransform = selected
+    ? (() => {
+        const pos = planetPosition(selected, t)
+        return `translate(${FOCUS.x - ZOOM * pos.x}px, ${FOCUS.y - ZOOM * pos.y}px) scale(${ZOOM})`
+      })()
+    : 'translate(0px, 0px) scale(1)'
+
+  const visibleTopic = (topic: string) => !state.topicFilter || state.topicFilter === topic
+  const hasHighlight = state.highlightedIds.length > 0
+
+  return (
+    <div className="relative h-full w-full overflow-hidden">
+      <Starfield />
+      <svg
+        viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+        className="absolute inset-0 h-full w-full"
+        onClick={() => state.selectedId && run({ type: 'closeDetail' })}
+        role="img"
+        aria-label="Showroom map: projects grouped by topic"
+      >
+        <defs>
+          <radialGradient id="planet-light" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="white" stopOpacity="0.75" />
+            <stop offset="45%" stopColor="white" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="white" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="planet-shadow" cx="70%" cy="75%" r="75%">
+            <stop offset="35%" stopColor="#020617" stopOpacity="0" />
+            <stop offset="100%" stopColor="#020617" stopOpacity="0.75" />
+          </radialGradient>
+          <radialGradient id="sun-core" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="white" stopOpacity="0.95" />
+            <stop offset="60%" stopColor="white" stopOpacity="0.15" />
+            <stop offset="100%" stopColor="white" stopOpacity="0" />
+          </radialGradient>
+          <filter id="glow" x="-100%" y="-100%" width="300%" height="300%">
+            <feGaussianBlur stdDeviation="8" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="sun-glow" x="-200%" y="-200%" width="500%" height="500%">
+            <feGaussianBlur stdDeviation="22" />
+          </filter>
+        </defs>
+
+        <g
+          style={{
+            transform: zoomTransform,
+            transformOrigin: '0 0',
+            transition: 'transform 700ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
+          {/* Orbits */}
+          {planets.map((p) => (
+            <circle
+              key={`orbit-${p.project.manifest.id}`}
+              cx={p.sun.x}
+              cy={p.sun.y}
+              r={p.orbitR}
+              fill="none"
+              stroke={p.color}
+              strokeOpacity={visibleTopic(p.project.meta.topic) ? 0.28 : 0}
+              strokeDasharray="3 5"
+              className="transition-[stroke-opacity] duration-500"
+            />
+          ))}
+
+          {/* Suns */}
+          {suns.map((sun) => {
+            const visible = visibleTopic(sun.topic.name)
+            return (
+              <g
+                key={sun.topic.name}
+                className="cursor-pointer transition-opacity duration-500"
+                opacity={visible ? 1 : 0.08}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  run({ type: 'filter', topic: state.topicFilter === sun.topic.name ? null : sun.topic.name })
+                }}
+              >
+                <circle cx={sun.x} cy={sun.y} r={SUN_R * 2.2} fill={sun.topic.color} opacity={0.35} filter="url(#sun-glow)" className="sun-pulse" />
+                <circle cx={sun.x} cy={sun.y} r={SUN_R} fill={sun.topic.color} />
+                <circle cx={sun.x} cy={sun.y} r={SUN_R} fill="url(#sun-core)" />
+              </g>
+            )
+          })}
+
+          {/* Planets */}
+          {planets.map((p) => {
+            const id = p.project.manifest.id
+            const pos = planetPosition(p, t)
+            const visible = visibleTopic(p.project.meta.topic)
+            const highlighted = state.highlightedIds.includes(id)
+            const isSelected = state.selectedId === id
+            const isHovered = hoveredId === id
+            const dimmed =
+              !matchesSearch(p.project, state.search) || (hasHighlight && !highlighted && !isSelected)
+            const showLabel = isHovered || highlighted || isSelected
+            return (
+              <Planet
+                key={id}
+                layout={p}
+                x={pos.x}
+                y={pos.y}
+                visible={visible}
+                dimmed={dimmed}
+                glowing={highlighted || isSelected || isHovered}
+                pulsing={highlighted}
+                showLabel={showLabel}
+                onHover={(on) => setHoveredId(on ? id : null)}
+                onSelect={() => run({ type: 'openDetail', id })}
+              />
+            )
+          })}
+          {/* Topic labels, above the planets so orbiting planets never cover them */}
+          {suns.map((sun) => (
+            <g
+              key={`label-${sun.topic.name}`}
+              className="pointer-events-none transition-opacity duration-500"
+              opacity={visibleTopic(sun.topic.name) ? 1 : 0}
+            >
+              <text
+                x={sun.x}
+                y={sun.y - SUN_R - 22}
+                textAnchor="middle"
+                className="fill-white text-[17px] font-semibold tracking-[0.22em] uppercase"
+                style={{ paintOrder: 'stroke', stroke: '#04060f', strokeWidth: 6, strokeLinejoin: 'round' }}
+              >
+                {sun.topic.name}
+              </text>
+              <text
+                x={sun.x}
+                y={sun.y + 5}
+                textAnchor="middle"
+                className="text-[15px] font-bold"
+                fill="#04060f"
+                fillOpacity={0.7}
+              >
+                {sun.count}
+              </text>
+            </g>
+          ))}
+        </g>
+      </svg>
+    </div>
+  )
+}
+
+interface PlanetProps {
+  layout: PlanetLayout
+  x: number
+  y: number
+  visible: boolean
+  dimmed: boolean
+  glowing: boolean
+  pulsing: boolean
+  showLabel: boolean
+  onHover: (on: boolean) => void
+  onSelect: () => void
+}
+
+function Planet({ layout, x, y, visible, dimmed, glowing, pulsing, showLabel, onHover, onSelect }: PlanetProps) {
+  const { r, color, project } = layout
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onSelect()
+    }
+  }
+  return (
+    <g
+      transform={`translate(${x} ${y})`}
+      opacity={!visible ? 0 : dimmed ? 0.22 : 1}
+      className="planet cursor-pointer transition-opacity duration-500 outline-none"
+      style={{ pointerEvents: visible ? 'auto' : 'none' }}
+      role="button"
+      tabIndex={visible ? 0 : -1}
+      aria-label={`${project.manifest.name}: ${project.manifest.one_liner}`}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
+      onFocus={() => onHover(true)}
+      onBlur={() => onHover(false)}
+      onClick={(e) => {
+        e.stopPropagation()
+        onSelect()
+      }}
+      onKeyDown={onKeyDown}
+    >
+      {/* Larger invisible hit area for small planets */}
+      <circle r={Math.max(r + 8, 26)} fill="transparent" />
+      {glowing && <circle r={r * 1.5} fill={color} opacity={0.35} filter="url(#glow)" />}
+      {pulsing && <circle r={r + 6} fill="none" stroke={color} strokeWidth={2} className="planet-pulse" />}
+      <circle r={r} fill={color} />
+      <circle r={r} fill="url(#planet-light)" />
+      <circle r={r} fill="url(#planet-shadow)" />
+      {project.meta.size === 'large' && (
+        <ellipse rx={r * 1.65} ry={r * 0.42} fill="none" stroke={color} strokeOpacity={0.6} strokeWidth={2.5} transform="rotate(-18)" />
+      )}
+      <circle r={r + 5} fill="none" stroke="white" strokeWidth={2} className="planet-focus-ring" />
+      {showLabel && (
+        <text
+          y={r + 26}
+          textAnchor="middle"
+          className="fill-white text-[18px] font-medium"
+          style={{ paintOrder: 'stroke', stroke: '#04060f', strokeWidth: 5 }}
+        >
+          {project.manifest.name}
+        </text>
+      )}
+    </g>
+  )
+}

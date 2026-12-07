@@ -1,32 +1,41 @@
-# React + TypeScript + Vite
+# Showroom frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + TypeScript (Vite), Tailwind CSS v4. Owner: Sunny. Spec: `docs/PROJECT.md`.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev     # http://localhost:5173, /api is proxied to FastAPI on :8000
+npm run build   # type check + production build
+npm run lint
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Without a running backend, the showroom shows the local sample projects only
+("Offline: sample data" in the header).
+
+## Structure (`src/`)
+
+| Folder | Content |
+|---|---|
+| `api/` | zod schemas mirroring the backend models, fetch helpers, event logging |
+| `data/` | `useProjects` (backend prototypes + sample projects), frontend-only metadata (topic, size, challenges, learnings, links, contacts) |
+| `actions/` | `Command` type, `guardCommand` (drops unknown ids), `applyCommand`, `useShowroom` |
+| `space/` | SpaceView: one sun per topic, projects as orbiting planets, starfield |
+| `shell/` | Layout, header (search, topic chips), detail panel |
+| `demo/` | TourView: captured screenshots with regions, live iframe |
+| `chat/` | Chat panel and `sendMessage(text, context) -> { text, commands }` (keyword fake for now) |
+
+## Commands
+
+Agent replies and UI clicks use the same handler: `run(...commands)`.
+
+| Command | Effect |
+|---|---|
+| `highlight(ids)` | Planets light up, the rest is dimmed |
+| `filter(topic)` | Only projects of this topic are shown (`null`: all) |
+| `openDetail(id)` / `closeDetail` | Zoom to the planet and open the detail panel |
+| `startTour(id, stepId?)` / `endTour` | Open the tour of a project |
+| `showStep(stepId)` | Agent tool `show_step` |
+| `highlightAnchor(anchorId)` | Agent tool `highlight_anchor` (live demo, via the bridge) |
+
+Every command passes `guardCommand` first: ids that are not in the loaded data or the
+project's manifest are dropped and logged.

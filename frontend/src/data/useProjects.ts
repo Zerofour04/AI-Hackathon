@@ -1,0 +1,91 @@
+import { useEffect, useMemo, useState } from 'react'
+import { assetUrl, fetchDemos, fetchManifest, fetchPrototypes } from '../api/client'
+import type { Step } from '../api/schemas'
+import {
+  DEFAULT_META,
+  DUMMY_PROJECTS,
+  META_FOR_API_PROTOTYPES,
+  placeholderScreen,
+} from './dummyProjects'
+import type { Project } from './types'
+
+/** Show the local sample projects next to the ones from the backend. */
+const INCLUDE_DUMMY_PROJECTS = true
+
+/** Accent colours, assigned to topics in alphabetical order. */
+const TOPIC_PALETTE = ['#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#fbbf24', '#fb923c']
+
+export interface Topic {
+  name: string
+  color: string
+}
+
+export interface ProjectData {
+  projects: Project[]
+  topics: Topic[]
+  topicColor: (topic: string) => string
+  loading: boolean
+  /** False when the backend could not be reached; only dummy data is shown then. */
+  backendOnline: boolean
+}
+
+async function loadApiProjects(): Promise<Project[]> {
+  const summaries = await fetchPrototypes()
+  return Promise.all(
+    summaries.map(async (summary) => {
+      const [manifest, demos] = await Promise.all([
+        fetchManifest(summary.id),
+        fetchDemos(summary.id).catch(() => []),
+      ])
+      const meta = META_FOR_API_PROTOTYPES[summary.id] ?? DEFAULT_META
+      const repo = meta.links.repo ?? summary.source.url ?? undefined
+      return {
+        manifest,
+        demos,
+        meta: { ...meta, links: { ...meta.links, repo } },
+        origin: 'api' as const,
+      }
+    }),
+  )
+}
+
+export function useProjects(): ProjectData {
+  const [apiProjects, setApiProjects] = useState<Project[]>([])
+  const [loading, setLoading] = useState(true)
+  const [backendOnline, setBackendOnline] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    loadApiProjects()
+      .then((loaded) => !cancelled && setApiProjects(loaded))
+      .catch((err) => {
+        console.warn('Backend not reachable, showing sample data only.', err)
+        if (!cancelled) setBackendOnline(false)
+      })
+      .finally(() => !cancelled && setLoading(false))
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  return useMemo(() => {
+    const apiIds = new Set(apiProjects.map((p) => p.manifest.id))
+    const dummies = INCLUDE_DUMMY_PROJECTS
+      ? DUMMY_PROJECTS.filter((p) => !apiIds.has(p.manifest.id))
+      : []
+    const projects = [...apiProjects, ...dummies]
+    const topics = [...new Set(projects.map((p) => p.meta.topic))]
+      .sort((a, b) => a.localeCompare(b))
+      .map((name, i) => ({ name, color: TOPIC_PALETTE[i % TOPIC_PALETTE.length] }))
+    const colors = new Map(topics.map((t) => [t.name, t.color]))
+    const topicColor = (topic: string) => colors.get(topic) ?? '#94a3b8'
+    return { projects, topics, topicColor, loading, backendOnline }
+  }, [apiProjects, loading, backendOnline])
+}
+
+/** URL of a captured step's image: backend asset, or a generated placeholder for dummies. */
+export function stepImageUrl(project: Project, step: Step, index: number, accent: string): string | null {
+  if (!step.image) return null
+  if (project.origin === 'dummy') return placeholderScreen(step.title, index + 1, accent)
+  return assetUrl(project.manifest.id, step.image)
+}
