@@ -40,8 +40,10 @@ def create_submission(
 ):
     """Submit a GitHub repository. Public; limited per IP.
 
-    The harvester fills a draft dataset. The response contains the `edit_token`
-    (shown only once) needed to view, edit and publish the submission. If the
+    The harvester fills a draft dataset. With `AUTO_PUBLISH` (default on) a draft without
+    problems is published at once: the response has status `published` and `prototype_id`.
+    The response contains the `edit_token` (shown only once) needed to view, edit and
+    publish the submission. If the
     harvest fails, the submission is returned with status `failed` and an `error`.
     """
     try:
@@ -57,6 +59,7 @@ def create_submission(
             ip_secret=settings.admin_token or "showroom",
             per_hour=settings.submissions_per_hour,
             per_hour_total=settings.submissions_per_hour_total,
+            auto_publish=settings.auto_publish,
         )
     except submissions.RateLimitError as exc:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc

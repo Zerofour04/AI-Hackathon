@@ -189,3 +189,52 @@ def test_failed_harvest_still_counts_toward_the_limit(api):
     for _ in range(5):
         assert submit(api, "https://github.com/team/broken").json()["status"] == "failed"
     assert submit(api).status_code == 429
+
+
+def valid_harvester(url: str) -> HarvestResult:
+    result = fake_harvester(url)
+    name = url.rstrip("/").rsplit("/", 1)[-1]
+    manifest = DRAFT | {"id": name, "name": name.title(), "limits": ["English only."]}
+    return result.model_copy(update={"manifest": manifest})
+
+
+def test_valid_draft_is_published_at_once(api):
+    api.app.state.harvester = valid_harvester
+    body = submit(api).json()
+    assert body["status"] == "published"
+    assert body["prototype_id"] == "meeting-bot"
+    assert "edit_token" in body
+    assert "meeting-bot" in {p["id"] for p in api.get("/api/projects").json()}
+    # the team can still edit and re-publish it with the edit token
+    headers = {"X-Edit-Token": body["edit_token"]}
+    edited = valid_harvester(URL).manifest | {"one_liner": "Better summary."}
+    api.put(f"/api/submissions/{body['id']}", json={"manifest": edited}, headers=headers)
+    assert api.post(f"/api/submissions/{body['id']}/publish", headers=headers).status_code == 200
+    assert api.get("/api/projects/meeting-bot").json()["goal"] == "Better summary."
+
+
+def test_draft_with_problems_or_taken_id_stays_a_draft(api):
+    # missing limits: stays a draft
+    assert submit(api).json()["status"] == "draft"
+    # id of a seeded prototype: publishing would be refused, so it stays a draft
+    api.app.state.harvester = valid_harvester
+    body = submit(api, "https://github.com/someone/invoice-ai").json()
+    assert body["status"] == "draft"
+    assert api.get("/api/projects/invoice-ai").json()["title"] == "Invoice AI"
+
+
+@pytest.fixture
+def manual(tmp_path):
+    from conftest import make_settings
+    from fastapi.testclient import TestClient
+
+    from showroom.app import create_app
+
+    settings = make_settings("sqlite", tmp_path, auto_publish=False)
+    with TestClient(create_app(settings)) as c:
+        c.app.state.harvester = valid_harvester
+        yield c
+
+
+def test_auto_publish_can_be_turned_off(manual):
+    assert submit(manual).json()["status"] == "draft"

@@ -246,6 +246,12 @@ Anyone can add a prototype with just its GitHub URL. A harvester fetches the rep
 a draft dataset (the content of a `showroom.yaml`) with AI. The submitting team reviews and edits
 the draft, then publishes it. Drafts are not visible in the showroom until published.
 
+**Auto-publish** (`AUTO_PUBLISH`, default on): if the AI draft has no problems, `POST
+/api/submissions` publishes it at once and answers with status `published` and `prototype_id`.
+A draft with problems, or whose id another prototype already uses, stays a draft. The team can
+still edit and re-publish with the `edit_token`. Set `AUTO_PUBLISH=false` to review every draft
+first.
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/submissions` | `{ "github_url": ... }`, public, max. 5 per IP and hour. Returns the draft plus `edit_token` (shown only once; keep it, e.g. in localStorage) |

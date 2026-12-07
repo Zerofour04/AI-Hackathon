@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # Chat agent as "<module>:<function>", an async generator (see showroom/chat.py).
     agent: str = "showroom.chat:fallback_agent"
     # Chat questions allowed per IP address and hour, and in total per hour.
+    # Publish a submitted repository at once if its AI draft has no problems.
+    auto_publish: bool = True
     chat_per_hour: int = 60
     chat_per_hour_total: int = 3000
     # Trust X-Forwarded-For / X-Real-IP for the client IP. Only safe behind a proxy that

@@ -44,6 +44,7 @@ def create_submission(
     ip_secret: str,
     per_hour: int,
     per_hour_total: int,
+    auto_publish: bool = False,
 ) -> SubmissionCreated:
     ip_hash = _hash(client_ip, ip_secret)
     since = (_now() - timedelta(hours=1)).isoformat()
@@ -96,6 +97,12 @@ def create_submission(
                 [(submission_id, a.path, a.media_type, a.content) for a in result.assets],
             )
     view = get_submission(conn, submission_id)
+    if auto_publish and view.status == "draft" and not view.problems:
+        try:
+            view = publish(conn, submission_id)
+        except PublishError as exc:
+            # e.g. the id is taken by another prototype: keep the draft, the team can fix it
+            log.info("auto-publish of %s kept as draft: %s", github_url, exc.problems)
     return SubmissionCreated(**view.model_dump(), edit_token=edit_token)
 
 
