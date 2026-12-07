@@ -78,6 +78,22 @@ def collect(**kwargs) -> list:
     return asyncio.run(gather())
 
 
+def collect_until_error(**kwargs) -> tuple[list, Exception | None]:
+    """Run :func:`run_agent`; return what it yielded and the error that ended it, if any."""
+    items = []
+
+    async def gather():
+        """Consume the agent's stream."""
+        async for item in run_agent(**kwargs):
+            items.append(item)
+
+    try:
+        asyncio.run(gather())
+    except Exception as exc:
+        return items, exc
+    return items, None
+
+
 def test_text_and_commands_stream_in_order():
     """Text streams as it comes; an accepted tool call yields its exact frontend command."""
     llm = FakeLLM(
@@ -266,6 +282,23 @@ def sse(*events: dict) -> bytes:
     return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
 
 
+def mock_openai(*replies: bytes) -> tuple[OpenAIClient, list[dict]]:
+    """Return a client on the real SDK whose requests get the scripted stream replies, in order.
+
+    :returns: The client and the list that collects the request bodies.
+    """
+    requests = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        """Record the request body and answer with the next scripted stream."""
+        requests.append(json.loads(request.content))
+        body = replies[len(requests) - 1]
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    return OpenAIClient("test-model", AsyncOpenAI(api_key="test-key", http_client=http)), requests
+
+
 def test_openai_client_streams_and_replays_tool_calls():
     """Over the real SDK: text and tool calls stream, and the next request replays the call."""
     function_call = {
@@ -276,7 +309,7 @@ def test_openai_client_streams_and_replays_tool_calls():
         "arguments": '{"project_id": "invoice-ai"}',
         "status": "completed",
     }
-    replies = [
+    llm, requests = mock_openai(
         sse(
             {"type": "response.output_text.delta", "delta": "Opening it."},
             {"type": "response.completed", "response": {"id": "r1", "output": [function_call]}},
@@ -285,17 +318,7 @@ def test_openai_client_streams_and_replays_tool_calls():
             {"type": "response.output_text.delta", "delta": "Done."},
             {"type": "response.completed", "response": {"id": "r2", "output": []}},
         ),
-    ]
-    requests = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        """Record the request body and answer with the next scripted stream."""
-        requests.append(json.loads(request.content))
-        body = replies[len(requests) - 1]
-        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
-
-    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    llm = OpenAIClient("test-model", AsyncOpenAI(api_key="test-key", http_client=http))
+    )
     items = collect(messages=ask("Show it"), catalog=CATALOG, llm=llm)
 
     assert items == [
@@ -308,6 +331,29 @@ def test_openai_client_streams_and_replays_tool_calls():
     assert first["tools"][0] == {"type": "function", "strict": True, **TOOLS[0]}
     output = {"type": "function_call_output", "call_id": "call_1", "output": "ok"}
     assert second["input"][2:] == [function_call, output]
+
+
+def test_incomplete_response_sends_no_command():
+    """A cut-off reply ends the turn with an error; its tool calls, maybe cut too, do not run."""
+    cut_call = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": "filter_topic",
+        "arguments": "{}",
+        "status": "incomplete",
+    }
+    cut = {"id": "r1", "incomplete_details": {"reason": "max_output_tokens"}, "output": [cut_call]}
+    llm, _ = mock_openai(
+        sse(
+            {"type": "response.output_text.delta", "delta": "Let me"},
+            {"type": "response.incomplete", "response": cut},
+        ),
+        sse({"type": "response.completed", "response": {"id": "r2", "output": []}}),
+    )
+    items, error = collect_until_error(messages=ask("Show all"), catalog=CATALOG, llm=llm)
+    assert items == [TextDelta("Let me")]
+    assert isinstance(error, RuntimeError) and "max_output_tokens" in str(error)
 
 
 def test_cli_prints_text_and_commands(monkeypatch, capsys):

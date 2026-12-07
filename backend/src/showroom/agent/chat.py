@@ -365,7 +365,8 @@ async def run_agent(
     :param memory: The visitor's stored memory (only with consent).
     :param llm: Model client; default :class:`~showroom.agent.llm.OpenAIClient`.
     :raises openai.OpenAIError: If a model request fails.
-    :raises RuntimeError: If the model reports a failed response. Items already yielded stay valid.
+    :raises RuntimeError: If the model reports a failed or incomplete response. Items already
+        yielded stay valid; no tool call of that response runs.
     """
     llm = llm or OpenAIClient()
     chat = [{"role": m.role, "content": m.content} for m in messages[-MAX_MESSAGES:]]

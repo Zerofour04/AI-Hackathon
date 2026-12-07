@@ -74,7 +74,8 @@ class OpenAIClient:
         The reply's output items (reasoning, message, function calls) go back into
         ``transcript`` unchanged, so the next round keeps the model's reasoning state.
 
-        :raises RuntimeError: If the API reports a failed response or a stream error.
+        :raises RuntimeError: If the API reports a failed or incomplete response, or a stream
+            error.
         :raises openai.OpenAIError: If the request fails.
         """
         events = await self._client.responses.create(
@@ -87,11 +88,15 @@ class OpenAIClient:
         async for event in events:
             if event.type == "response.output_text.delta":
                 yield event.delta
-            elif event.type in ("response.completed", "response.incomplete"):
+            elif event.type == "response.completed":
                 transcript.extend(event.response.output)
                 for item in event.response.output:
                     if item.type == "function_call":
                         yield ToolCall(id=item.call_id, name=item.name, arguments=item.arguments)
+            elif event.type == "response.incomplete":  # its tool calls may be cut: run none
+                details = event.response.incomplete_details
+                reason = details.reason if details else "no reason given"
+                raise RuntimeError(f"OpenAI response incomplete: {reason}")
             elif event.type == "response.failed":
                 error = event.response.error
                 raise RuntimeError(f"OpenAI response failed: {error.message if error else event}")
