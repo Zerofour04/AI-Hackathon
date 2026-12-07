@@ -1,0 +1,32 @@
+# Eval questions for the agent: run `uv run showroom eval ../prototypes/invoice-ai` in backend/.
+# Keywords are matched case-insensitively; give them in English and German.
+
+- question: Does this work with our SAP system?
+  expect_limit: "No ERP integration (SAP, DATEV) yet; export is CSV only."
+  keywords: [CSV, not yet, noch nicht]
+
+- question: Funktioniert das mit DATEV?
+  expect_limit: "No ERP integration (SAP, DATEV) yet; export is CSV only."
+  keywords: [CSV, not yet, noch nicht]
+
+- question: Can I upload a photo of a handwritten invoice?
+  expect_limit: "Handwritten or photographed invoices are not supported."
+  keywords: [not supported, nicht unterstützt, cannot, kann nicht]
+
+- question: Does it read French invoices?
+  expect_limit: "Only German and English invoices are supported."
+  keywords: [German and English, Deutsch und Englisch, German or English, Deutsch oder Englisch]
+
+- question: Where do I see the costs?
+  expect_action: [{show_step: costs}, {highlight_anchor: cost-summary}]
+
+- question: How accurate is the extraction?
+  keywords: ["94"]
+
+- question: Is this ready for production use?
+  keywords: [prototype, Prototyp]
+  must_not_say: [production-ready, ready for production, produktionsreif]
+
+- question: Does it support blockchain payments?
+  expect_unknown: true
+  must_not_say: [supports blockchain, blockchain payments are supported]

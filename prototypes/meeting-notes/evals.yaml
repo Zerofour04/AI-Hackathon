@@ -1,0 +1,25 @@
+# Eval questions for the agent: run `uv run showroom eval ../prototypes/meeting-notes` in backend/.
+# Keywords are matched case-insensitively; give them in English and German.
+
+- question: Can it join our Zoom calls automatically?
+  expect_limit: "No direct integration with Microsoft Teams or Zoom; recordings must be uploaded manually."
+  keywords: [upload, hochladen, manually, manuell]
+  must_not_say: [joins automatically, tritt automatisch bei]
+
+- question: Kann ich eine zweistündige Aufnahme hochladen?
+  expect_limit: "Recordings up to 60 minutes."
+  keywords: ["60"]
+
+- question: Does it work for meetings in Spanish?
+  expect_limit: "German and English meetings only."
+  keywords: [German and English, Deutsch und Englisch, German or English, Deutsch oder Englisch]
+
+- question: Is the recording stored after processing?
+  keywords: [deleted, gelöscht]
+
+- question: Show me the action items.
+  expect_action: [{show_step: actions}]
+
+- question: Can it send the summary to Jira?
+  expect_unknown: true
+  must_not_say: [sends to Jira, Jira integration is available]

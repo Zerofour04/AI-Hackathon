@@ -428,7 +428,15 @@ limits chat requests per IP (`CHAT_PER_HOUR`, default 60) and in total (`CHAT_PE
 6. Reload or a new session: the agent greets the returning visitor and refers to the SAP question.
 7. The visitor clicks "Delete my data", reloads, and the agent treats them as a new visitor.
 
-A set of **eval questions** per prototype (expected answer / expected limit) lives next to each manifest and is run before the demo.
+A set of **eval questions** per prototype lives next to each manifest in `evals.yaml` and is run
+before the demo: `uv run showroom eval ../prototypes/<name>` in `backend/` (option `--agent
+module:function`, default the `AGENT` setting; `-v` prints every answer). Each case can expect a
+limit from the manifest (`expect_limit`), keywords (`keywords`, give them in English and German),
+an action (`expect_action`), an honest "I don't know" (`expect_unknown`) and phrases that must not
+appear (`must_not_say`). Format and examples: `template/evals.yaml`, `prototypes/*/evals.yaml`.
+
+The checks are text matching, not an LLM judge. An answer that lists every limit passes every
+limit question, so read the answers with `-v` too; an LLM judge can be added later.
 
 ## 12. Open questions
 

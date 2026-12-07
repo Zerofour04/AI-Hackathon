@@ -1,0 +1,22 @@
+# Eval questions for the showroom agent (optional, recommended).
+# They check that the agent states your limits, shows the right step and admits what your docs
+# do not cover. Run: `uv run showroom eval <path to your prototype folder>` in backend/.
+#
+# Per question, use one or more of:
+#   expect_limit:   exact text of one of your manifest's limits that the answer must state
+#   keywords:       the answer must contain at least one of these (case-insensitive);
+#                   give them in English and German, visitors ask in both
+#   expect_action:  any one of these actions, e.g. [{show_step: <step id>}, {highlight_anchor: <anchor id>}]
+#   expect_unknown: true if your docs do not answer it: the agent must say it does not know
+#   must_not_say:   phrases that would be wrong or invented
+#   demo_state:     what the visitor sees, e.g. {current_step: <step id>}
+
+- question: "Example: does this work with SAP?"
+  expect_limit: "Example: no SAP integration yet."
+  keywords: [not yet, noch nicht]
+
+- question: Where do I start?
+  expect_action: [{show_step: step-one}]
+
+- question: Does it support a feature that your docs never mention?
+  expect_unknown: true
