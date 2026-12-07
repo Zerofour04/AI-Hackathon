@@ -333,3 +333,16 @@ def test_cli_rejects_a_symlinked_folder(tmp_path, capsys, stub_render):
     assert main([str(tmp_path / "linked"), "--out", str(tmp_path / "out")]) == 1
     assert "the folder is a symlink" in capsys.readouterr().err
     assert not any((tmp_path / "out").iterdir())
+
+
+@pytest.mark.parametrize("value", ["2026-02-30", "[" * 5000 + "]" * 5000])
+def test_cli_continues_after_a_yaml_error(tmp_path, capsys, stub_render, value):
+    """An invalid date (ValueError) or deep nesting (RecursionError) is reported per folder."""
+    write_manifest(tmp_path / "bad", "bad")
+    with (tmp_path / "bad" / "showroom.yaml").open("a") as manifest:
+        manifest.write(f"extra: {value}\n")
+    write_manifest(tmp_path / "good", "good")
+    folders = [str(tmp_path / "bad"), str(tmp_path / "good")]
+    assert main([*folders, "--out", str(tmp_path / "out")]) == 1
+    assert sorted(path.name for path in (tmp_path / "out").iterdir()) == ["good.gif", "good.png"]
+    assert "showroom.yaml is not valid YAML" in capsys.readouterr().err

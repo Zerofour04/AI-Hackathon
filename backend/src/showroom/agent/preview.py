@@ -524,7 +524,7 @@ def _read_manifest(folder: Path) -> Any:
     file, and at most :data:`_MAX_MANIFEST_BYTES` are read: its fields can go to the image
     model, so they must come from inside the selected folder.
 
-    :raises ManifestError: If no manifest can be read that way.
+    :raises ManifestError: If no manifest can be read that way, or it is not valid YAML.
     """
     try:
         folder_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -551,7 +551,11 @@ def _read_manifest(folder: Path) -> Any:
                 data = handle.read(_MAX_MANIFEST_BYTES + 1)
             if len(data) > _MAX_MANIFEST_BYTES:
                 raise ManifestError([f"{name} is larger than {_MAX_MANIFEST_BYTES} bytes"])
-            return yaml.safe_load(data)
+            try:
+                return yaml.safe_load(data)
+            except (yaml.YAMLError, ValueError, RecursionError) as exc:
+                # An invalid date such as 2026-02-30 raises ValueError, deep nesting RecursionError.
+                raise ManifestError([f"{name} is not valid YAML: {exc}"]) from exc
     finally:
         os.close(folder_fd)
     raise ManifestError(["no showroom.yaml"])
@@ -620,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             _write_atomic(args.out / f"{fields.id}.gif", preview.gif)
             _write_atomic(args.out / f"{fields.id}.png", preview.png)
-        except (ManifestError, ValidationError, yaml.YAMLError, OSError) as exc:
+        except (ManifestError, ValidationError, OSError) as exc:
             print(f"{folder}: {exc}", file=sys.stderr)
             failed += 1
         else:
