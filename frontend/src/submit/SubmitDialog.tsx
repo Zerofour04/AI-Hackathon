@@ -5,15 +5,17 @@
  *
  * Submitting calls POST /api/submissions (docs/PROJECT.md §8): the AI harvester
  * drafts the showroom entry. A valid draft is published at once (auto-publish,
- * the backend default); a draft with problems waits for the team's review.
+ * the backend default); a draft with problems waits for the team's review. The result and
+ * the private link show LinkedIn suggestions to confirm or remove (LinkedInSuggestions).
  */
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { z } from 'zod'
 import type { Command } from '../actions/commands'
 import type { Project } from '../data/types'
 import { checkDuplicate, parseGithubUrl, type KnownRepo, type RepoRef } from './githubUrl'
+import { LinkedInSuggestions } from './LinkedInSuggestions'
 import { privateLink, type PrivateSubmission } from './privateLink'
-import { SubmitError, detailOf, loadSubmission, type SubmissionView } from './submissionApi'
+import { SubmitError, SubmissionViewSchema, detailOf, loadSubmission, type SubmissionView } from './submissionApi'
 
 interface Props {
   projects: Project[]
@@ -26,18 +28,24 @@ interface Props {
   onClose: () => void
 }
 
-type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | { step: 'done'; ref: RepoRef; published: boolean; link: string }
+/** A created submission: its id with the edit token, and the submission as the backend has it. */
+interface Created {
+  submission: PrivateSubmission
+  view: SubmissionView
+}
 
-/** The fields of the created submission that the dialog needs. */
-const SubmissionSchema = z.object({ id: z.string(), status: z.string(), error: z.string().nullable(), edit_token: z.string() })
+type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | ({ step: 'done'; ref: RepoRef } & Created)
+
+/** The created submission: what the dialog shows of it, with its id and edit token. */
+const SubmissionSchema = SubmissionViewSchema.extend({ id: z.string(), error: z.string().nullable(), edit_token: z.string() })
 
 /**
  * Creates the submission; the backend harvests the repository before it answers.
  * A failed harvest also answers 201, with status "failed" and the reason in `error`.
- * Returns whether the prototype is live now ("published"), and the private link that
- * reopens the submission (the backend shows its edit token only once).
+ * Returns the submission's id with its edit token (the backend shows the token only once),
+ * and the submission as the backend has it now.
  */
-async function submitRepository(ref: RepoRef): Promise<{ published: boolean; link: string }> {
+async function submitRepository(ref: RepoRef): Promise<Created> {
   const res = await fetch('/api/submissions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -45,12 +53,9 @@ async function submitRepository(ref: RepoRef): Promise<{ published: boolean; lin
   })
   const body: unknown = await res.json().catch(() => null)
   if (!res.ok) throw new SubmitError(detailOf(body) ?? `The server answered with HTTP ${res.status}.`)
-  const submission = SubmissionSchema.parse(body)
-  if (submission.status === 'failed') throw new SubmitError(submission.error ?? 'The scan failed.')
-  return {
-    published: submission.status === 'published',
-    link: privateLink({ id: submission.id, token: submission.edit_token }),
-  }
+  const created = SubmissionSchema.parse(body)
+  if (created.status === 'failed') throw new SubmitError(created.error ?? 'The scan failed.')
+  return { submission: { id: created.id, token: created.edit_token }, view: created }
 }
 
 export function SubmitDialog({ projects, submitted, onSubmitted, run, reopen, onClose }: Props) {
@@ -87,7 +92,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, reopen, on
     e.preventDefault()
     if (!ref || !canSubmit) return
     setPhase({ step: 'sending' })
-    let result: { published: boolean; link: string }
+    let result: Created
     try {
       result = await submitRepository(ref)
     } catch (err) {
@@ -113,7 +118,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, reopen, on
         role="dialog"
         aria-modal="true"
         aria-labelledby="submit-title"
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-space-900 shadow-2xl max-md:rounded-none"
+        className="max-h-full w-full max-w-xl overflow-y-auto rounded-2xl border border-white/10 bg-space-900 shadow-2xl max-md:rounded-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-1 bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400" />
@@ -143,7 +148,7 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, reopen, on
           {reopen ? (
             <Reopened submission={reopen} onClose={onClose} />
           ) : phase.step === 'done' ? (
-            <Done ref_={phase.ref} published={phase.published} link={phase.link} onAnother={reset} onClose={onClose} />
+            <Done ref_={phase.ref} submission={phase.submission} created={phase.view} onAnother={reset} onClose={onClose} />
           ) : (
             <form onSubmit={onSubmit}>
               <label
@@ -256,8 +261,11 @@ export function SubmitDialog({ projects, submitted, onSubmitted, run, reopen, on
   )
 }
 
-function Done(props: { ref_: RepoRef; published: boolean; link: string; onAnother: () => void; onClose: () => void }) {
-  const { ref_, published, link, onAnother, onClose } = props
+function Done(props: { ref_: RepoRef; submission: PrivateSubmission; created: SubmissionView; onAnother: () => void; onClose: () => void }) {
+  const { ref_, submission, created, onAnother, onClose } = props
+  // A decision on a LinkedIn suggestion changes the submission.
+  const [view, setView] = useState(created)
+  const published = view.status === 'published'
   return (
     <div className="text-center">
       <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-400/15 text-2xl text-emerald-300">
@@ -275,7 +283,8 @@ function Done(props: { ref_: RepoRef; published: boolean; link: string; onAnothe
           ? 'was scanned, and our AI wrote its showroom entry. Reload the page to see its planet.'
           : 'was scanned, and our AI drafted its showroom entry. The team reviews it before it is published.'}
       </p>
-      <PrivateLinkBox link={link} />
+      <LinkedInSuggestions submission={submission} view={view} onChange={setView} />
+      <PrivateLinkBox link={privateLink(submission)} />
       <div className="mt-5 flex justify-center gap-3">
         <button onClick={onAnother} className="rounded-xl border border-white/15 px-4 py-2 text-sm hover:bg-white/10">
           Submit another
@@ -354,6 +363,7 @@ function Reopened({ submission, onClose }: { submission: PrivateSubmission; onCl
       ) : (
         <Notice tone="warn">Draft: the team reviews it before it is published.</Notice>
       )}
+      <LinkedInSuggestions submission={submission} view={view} onChange={setView} />
       {view.problems.length > 0 && (
         <div className="text-sm leading-relaxed text-slate-300">
           <p className="text-xs font-semibold tracking-[0.14em] text-slate-400 uppercase">What blocks publishing</p>
