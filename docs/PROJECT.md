@@ -164,26 +164,34 @@ steps:
 
 ### Context per turn
 
-- System prompt: role, honesty rules, tool usage rules, persona (stretch).
-- Manifest of the current prototype (compact form).
-- README + FAQ of the current prototype (small enough to fit in context; no RAG needed for the MVP).
-- Current demo state: active step, mode.
-- Visitor memory summary (only with consent).
+- System prompt: role, honesty rules, tool usage rules, answer in the visitor's language (German or English) in 2–5 sentences, persona (stretch).
+- Catalog of all published prototypes (`id`, `name`, `one_liner`, `topic`): the allow-list for navigation.
+- Manifest of the open prototype (compact form, with the card fields) and the titles of its Mermaid diagrams.
+- README + FAQ of the open prototype, cut to a fixed budget (no RAG needed for the MVP).
+- Current demo state, as the frontend sends it (`current_step` while a tour runs).
+- Visitor memory (only with consent): the latest remembered turns.
 
 ### Tools
 
 | Tool | Purpose | Guard |
 |---|---|---|
-| `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) | `step_id` must exist in the manifest |
-| `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") | `anchor_id` must exist in the manifest |
-| `get_prototype_info()` | Structured manifest data (limits, team, status) | read-only |
+| `filter_topic(topic \| null)` | Zoom the space view to one topic; `null` shows all (`filter`) | topic exists in the catalog |
+| `open_project(project_id)` | Zoom to a prototype and open its detail panel (`openDetail`) | id exists in the catalog |
+| `highlight_projects(project_ids)` | Light up matching prototypes; an empty list ends the highlight (`highlight`) | every id exists in the catalog |
+| `start_tour(project_id, step_id?)` | Start the guided tour, optionally at a step (`startTour`) | id in the catalog; `step_id` only for the open prototype and in its manifest |
+| `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) (`showStep`) | a prototype is open; `step_id` must exist in its manifest |
+| `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") (`highlightAnchor`) | a prototype is open in live mode; `anchor_id` must exist in its manifest |
+| `close_detail()`, `end_tour()` | Close the detail panel, end the tour (`closeDetail`, `endTour`) | none |
+| `get_prototype_info()` | Structured manifest data (limits, team, status, steps, anchors) | read-only; a prototype is open |
 | `request_handover(summary)` *(stretch)* | Visitor wants a call with the team | requires visitor confirmation in the UI |
 | `recommend_prototypes(need)` *(stretch)* | Concierge across all prototypes | read-only |
 
 The tools map to the frontend's commands (`showStep`, `highlightAnchor`, and for the space view
 `filter`, `highlight`, `openDetail`, `startTour`, …; see §8 Chat). The backend streams them as
 `event: action` and drops every command with unknown ids; the **frontend executes only commands
-whose IDs are declared** (`guardCommand`), as a second check.
+whose IDs are declared** (`guardCommand`), as a second check. The agent checks each tool call
+first: a call with an unknown id sends nothing, is logged, and returns an error to the model so
+that it can correct itself. At most 4 tool rounds per turn.
 
 ### Honesty rules (system prompt)
 
@@ -193,7 +201,7 @@ whose IDs are declared** (`guardCommand`), as a second check.
 
 ### LLM provider
 
-The tool-calling agent sits behind a small `LLMClient` interface so the provider can be swapped. Default: OpenAI (Agents SDK or plain tool calling). **Open question:** which LLMs are allowed at the hackathon.
+The tool-calling agent sits behind a small `LLMClient` interface (`backend/src/showroom/agent/llm.py`) so the provider can be swapped. Default: the OpenAI Responses API with streamed tool calls; model from `OPENAI_CHAT_MODEL` (default `gpt-6.2-sol`), key from `OPENAI_API_KEY`. **Open question:** which LLMs are allowed at the hackathon.
 
 ## 6. Visitor memory
 
@@ -388,7 +396,8 @@ async def run_agent(messages, catalog, bundle, demo_state, memory):
 - `demo_state: dict`, `memory: Memory | None` (only with a visitor and consent).
 
 It yields `TextDelta(delta)` and commands as dicts or the `Command` models in `showroom/chat.py`.
-Until Alex sets `AGENT`, `showroom.chat:fallback_agent` answers without AI: in the space view it
+The AI agent is `showroom.agent.chat:run_agent` (needs `OPENAI_API_KEY`); its optional keyword
+`llm` takes another `LLMClient`, e.g. a fake in tests. Until Alex sets `AGENT`, `showroom.chat:fallback_agent` answers without AI: in the space view it
 filters by a named topic or opens a named project; in a project it walks the tour and lists the
 limits. Chat requests are limited per IP (`CHAT_PER_HOUR`, default 60) and in total
 (`CHAT_PER_HOUR_TOTAL`).
