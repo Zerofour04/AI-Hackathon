@@ -183,7 +183,7 @@ steps:
 | `start_tour(project_id, step_id?)` | Start the guided tour, optionally at a step (`startTour`) | id in the catalog; `step_id` only for the open prototype and in its manifest |
 | `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) (`showStep`) | a prototype is open and its tour runs; `step_id` must exist in its manifest |
 | `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") (`highlightAnchor`) | a prototype is open in live mode and its tour runs; `anchor_id` must exist in its manifest |
-| `show_diagram(diagram_index)` | Open a Mermaid diagram of the open prototype full screen, e.g. the architecture for "How does it work?" (`showDiagram` with the prototype's `id`) | a prototype is open; the index exists in its diagram list |
+| `show_diagram(diagram_index)` | Open a Mermaid diagram of the open prototype full screen, e.g. the architecture for "How does it work?" (`showDiagram` with the prototype's `id`) | a prototype is open, also one that `open_project` or `start_tour` opened in the same turn (the agent then reads its context bundle, and that call returns its diagram list); the index exists in its diagram list |
 | `close_detail()`, `end_tour()`, `close_diagram()` | Close the detail panel, end the tour, close the diagram (`closeDetail`, `endTour`, `closeDiagram`) | none |
 | `get_prototype_info()` | Structured manifest data (limits, team, status, steps, anchors) | read-only; a prototype is open |
 | `request_handover(summary)` *(stretch)* | Visitor wants a call with the team | requires visitor confirmation in the UI |
