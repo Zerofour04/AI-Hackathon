@@ -106,6 +106,18 @@ class CreateVisitor(BaseModel):
     consent: bool
 
 
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ChatRequest(BaseModel):
+    prototype_id: str
+    visitor_id: str | None = Field(default=None, description="Only after the visitor's consent")
+    messages: list[ChatMessage] = Field(min_length=1, max_length=40)
+    demo_state: dict = Field(default={}, description='e.g. {"current_step": "review"}')
+
+
 class Visitor(BaseModel):
     id: str
     created_at: datetime

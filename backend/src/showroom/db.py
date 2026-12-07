@@ -76,6 +76,14 @@ CREATE TABLE IF NOT EXISTS agent_commands (
 );
 CREATE INDEX IF NOT EXISTS agent_commands_session ON agent_commands(session_id, id);
 
+-- Chat requests per hashed IP, for the hourly rate limit (rows older than an hour are pruned).
+CREATE TABLE IF NOT EXISTS chat_requests (
+    id         {serial},
+    ip_hash    TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_requests_ip ON chat_requests(ip_hash, created_at);
+
 CREATE TABLE IF NOT EXISTS visitors (
     id         TEXT PRIMARY KEY,
     consent    INTEGER NOT NULL,

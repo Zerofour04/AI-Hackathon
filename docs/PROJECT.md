@@ -370,6 +370,16 @@ Split of work:
   `TextDelta(delta)` and `Action(type, step_id | anchor_id)`; plus updating the memory summary.
 - **Sunny**: reads the stream, renders text, executes actions only if their IDs are in the manifest.
 
+Status: the route is built (`backend/src/showroom/api/chat.py`). The contract types live in
+`backend/src/showroom/chat.py`: the agent yields `TextDelta(delta)` and
+`Action("show_step", step_id=...)` / `Action("highlight_anchor", anchor_id=...)`, and gets
+`(bundle: ContextBundle, messages: list[ChatMessage], demo_state: dict, memory: Memory | None)`.
+The agent is chosen with the `AGENT` env var (`<module>:<function>`, like `HARVESTER`). Until
+Alex sets it, `showroom.chat:fallback_agent` answers without AI: it walks the tour and lists the
+limits, so the frontend can already connect. The backend drops actions with unknown ids and
+limits chat requests per IP (`CHAT_PER_HOUR`, default 60) and in total (`CHAT_PER_HOUR_TOTAL`).
+
+
 ## 9. Repository layout
 
 ```

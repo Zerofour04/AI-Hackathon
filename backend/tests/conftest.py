@@ -12,6 +12,7 @@ BACKENDS = ["sqlite"] + (["postgres"] if os.environ.get("TEST_DATABASE_URL") els
 TABLES = ", ".join(
     [
         "agent_commands",
+        "chat_requests",
         "demos",
         "submission_assets",
         "submissions",

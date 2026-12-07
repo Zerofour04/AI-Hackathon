@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # Public submissions allowed per IP address and hour, and in total per hour.
     submissions_per_hour: int = 5
     submissions_per_hour_total: int = 100
+    # Chat agent as "<module>:<function>", an async generator (see showroom/chat.py).
+    agent: str = "showroom.chat:fallback_agent"
+    # Chat questions allowed per IP address and hour, and in total per hour.
+    chat_per_hour: int = 60
+    chat_per_hour_total: int = 3000
     # Trust X-Forwarded-For / X-Real-IP for the client IP. Only safe behind a proxy that
     # overwrites them, such as Vercel (which sets VERCEL=1 at runtime).
     trust_proxy_headers: bool = bool(os.environ.get("VERCEL"))
