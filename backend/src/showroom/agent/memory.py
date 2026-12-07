@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal, Protocol
@@ -277,6 +278,9 @@ def stored_turns(payload: str | None) -> list[str]:
     return _parse(payload)[1]
 
 
+_SURROGATE = re.compile(r"[\ud800-\udfff]")  # valid in JSON escapes, not in UTF-8
+
+
 def _parse(payload: str | None) -> tuple[dict | None, list[str]]:
     """Split a stored payload into its envelope and its transcript lines.
 
@@ -297,8 +301,13 @@ def _parse(payload: str | None) -> tuple[dict | None, list[str]]:
 
 
 def _is_text_list(value: object) -> bool:
-    """Return whether ``value`` is a list of strings."""
-    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+    """Return whether ``value`` is a list of strings that UTF-8 can encode.
+
+    JSON can carry a lone surrogate (``"\\ud800"``); such a turn would break the next model request.
+    """
+    return isinstance(value, list) and all(
+        isinstance(item, str) and not _SURROGATE.search(item) for item in value
+    )
 
 
 def _count_tokens(text: str) -> int:
