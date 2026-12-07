@@ -26,7 +26,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             conn.close()
         yield
 
-    app = FastAPI(title="AI Showroom API", version="0.1.0", lifespan=lifespan)
+    # Docs live under /api because on Vercel only /api/* is routed to the backend.
+    app = FastAPI(
+        title="AI Showroom API",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
     app.state.settings = settings
 
     app.add_middleware(

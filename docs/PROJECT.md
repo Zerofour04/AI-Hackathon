@@ -207,7 +207,7 @@ Types: `tour_started`, `step_viewed`, `question_asked`, `limit_stated`, `tour_co
 
 ## 8. API contract
 
-All routes live under `/api`. Interactive docs with examples: `/docs` on the running backend.
+All routes live under `/api`. Interactive docs with examples: `/api/docs` (production: https://ai-hackathon-ashy-five.vercel.app/api/docs).
 Changes to this section must be agreed by all three owners (see `CLAUDE.md`).
 
 ### Frontend (Sunny)

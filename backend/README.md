@@ -5,7 +5,7 @@ Mermaid diagrams and screenshots in SQLite, and serves them to the showroom fron
 
 ```bash
 uv sync
-uv run showroom serve --reload            # http://localhost:8000/docs
+uv run showroom serve --reload            # http://localhost:8000/api/docs
 uv run showroom validate ../prototypes/invoice-ai
 uv run pytest
 ```

@@ -63,7 +63,7 @@ Frontend dependencies: React 19, Tailwind CSS v4 (Vite plugin), `zod` (validate 
 Backend (`cd backend`):
 
 - `uv sync`: install dependencies
-- `uv run showroom serve --reload`: API on `http://localhost:8000`, docs at `/docs`; seeds `prototypes/*` on startup
+- `uv run showroom serve --reload`: API on `http://localhost:8000`, docs at `/api/docs`; seeds `prototypes/*` on startup
 - `uv run showroom validate <folder>`: check a prototype's `showroom.yaml`
 - `uv run pytest` / `uv run ruff check .` / `uv run ruff format .`; set `TEST_DATABASE_URL` to also run the API tests against Postgres (drops the showroom tables there)
 
