@@ -121,7 +121,10 @@ def test_unknown_ids_are_dropped_and_reported_to_the_model():
         [tool_call("show_step", step_id="summary")],
         ["Sorry."],
     )
-    items = collect(messages=ask("Show all"), catalog=CATALOG, bundle=LIVE, llm=llm)
+    tour = {"current_step": "upload"}
+    items = collect(
+        messages=ask("Show all"), catalog=CATALOG, bundle=LIVE, demo_state=tour, llm=llm
+    )
     assert items == [TextDelta("Sorry.")]
     first_error = llm.calls[1]["transcript"][-1]["output"]
     assert first_error == "error: unknown project id 'ghost'; valid: invoice-ai, meeting-notes"
@@ -168,7 +171,7 @@ def test_unknown_ids_are_dropped_and_reported_to_the_model():
 )
 def test_accepted_calls_map_to_frontend_commands(tool, args, command):
     """Each UI tool passes the guard and maps to its command, a valid ``showroom.chat.Command``."""
-    check_tool_call(tool, args, CATALOG, LIVE)
+    check_tool_call(tool, args, CATALOG, LIVE, tour=LIVE.manifest.id)
     assert to_wire(tool, args, LIVE.manifest.id) == command
     TypeAdapter(Command).validate_python(command)
 
@@ -195,7 +198,50 @@ def test_accepted_calls_map_to_frontend_commands(tool, args, command):
 def test_guard_rejects_calls_outside_the_allow_lists(tool, args, bundle, error):
     """Ids must come from the catalog or the open project's manifest, in the right demo mode."""
     with pytest.raises(ToolError, match=error):
-        check_tool_call(tool, args, CATALOG, bundle)
+        check_tool_call(tool, args, CATALOG, bundle, tour=bundle and bundle.manifest.id)
+
+
+NO_TOUR = "error: no tour runs for the open project; use start_tour(project_id, step_id)"
+
+
+def test_tour_tools_need_a_running_tour_of_the_open_project():
+    """show_step and highlight_anchor need the open project's tour, like the frontend.
+
+    After start_tour in this turn the tour runs; end_tour ends it.
+    """
+    show = tool_call("show_step", step_id="costs")
+    anchor = tool_call("highlight_anchor", anchor_id="cost-summary")
+    llm = FakeLLM(
+        [show],
+        [tool_call("start_tour", project_id="invoice-ai", step_id=None), show, anchor],
+        [tool_call("end_tour"), anchor],
+        [],
+    )
+    items = collect(messages=ask("Costs?"), catalog=CATALOG, bundle=LIVE, llm=llm)
+    assert items == [
+        {"type": "startTour", "id": "invoice-ai"},
+        {"type": "showStep", "stepId": "costs"},
+        {"type": "highlightAnchor", "anchorId": "cost-summary"},
+        {"type": "endTour"},
+    ]
+    outputs = [item["output"] for item in llm.calls[-1]["transcript"] if "output" in item]
+    assert outputs == [NO_TOUR, "ok", "ok", "ok", "ok", NO_TOUR]
+
+
+@pytest.mark.parametrize(
+    ("step", "runs"), [("upload", True), ("ghost", False), (["upload"], False), (None, False)]
+)
+def test_the_demo_state_tells_whether_a_tour_runs(step, runs):
+    """At the start of a turn a tour runs only if current_step is a step of the open project.
+
+    open_project ends it, as in the frontend.
+    """
+    show = tool_call("show_step", step_id="costs")
+    llm = FakeLLM([show, tool_call("open_project", project_id="invoice-ai"), show], [])
+    state = {"current_step": step}
+    items = collect(messages=ask("Next"), catalog=CATALOG, bundle=LIVE, demo_state=state, llm=llm)
+    shown = [{"type": "showStep", "stepId": "costs"}] if runs else []
+    assert items == [*shown, {"type": "openDetail", "id": "invoice-ai"}]
 
 
 def test_rejected_calls_log_no_arguments(caplog):

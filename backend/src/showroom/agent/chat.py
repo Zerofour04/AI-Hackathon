@@ -165,7 +165,11 @@ def _known(value: object, allowed: set[str], kind: str) -> str:
 
 
 def check_tool_call(
-    tool: str, args: dict, catalog: list[CatalogEntry], bundle: ContextBundle | None
+    tool: str,
+    args: dict,
+    catalog: list[CatalogEntry],
+    bundle: ContextBundle | None,
+    tour: str | None = None,
 ) -> None:
     """Accept a tool call only if every ID in it is in the allow-lists.
 
@@ -173,6 +177,8 @@ def check_tool_call(
     :param args: Parsed arguments.
     :param catalog: Allow-list for project IDs and topics.
     :param bundle: The open project: allow-list for step and anchor IDs and diagram indices.
+    :param tour: ID of the project whose tour runs, if any. The frontend runs ``showStep`` and
+        ``highlightAnchor`` only during a tour, and the agent knows only the open project's steps.
     :raises ToolError: If the call is rejected.
     """
     projects = {entry.id for entry in catalog}
@@ -199,6 +205,10 @@ def check_tool_call(
             manifest is None
         ):
             raise ToolError("no project is open")
+        case "show_step" | "highlight_anchor" if tour != manifest.id:
+            raise ToolError(
+                "no tour runs for the open project; use start_tour(project_id, step_id)"
+            )
         case "show_step":
             _known(args.get("step_id"), steps, "step id")
         case "highlight_anchor":
@@ -254,10 +264,30 @@ def prototype_facts(bundle: ContextBundle) -> dict:
     }
 
 
+def _current_step(bundle: ContextBundle | None, demo_state: dict | None) -> str | None:
+    """Return the demo state's ``current_step`` if it is a step of the open project, else None.
+
+    The frontend sends it while the open project's tour runs; other client values are ignored.
+    """
+    step = (demo_state or {}).get("current_step")
+    steps = {s.id for s in bundle.manifest.steps} if bundle else set()
+    return step if isinstance(step, str) and step in steps else None
+
+
+def _tour_after(command: dict, tour: str | None) -> str | None:
+    """Return the project whose tour runs after the frontend applies ``command`` (commands.ts)."""
+    match command["type"]:
+        case "startTour":
+            return command["id"]
+        case "endTour" | "openDetail":
+            return None
+    return tour
+
+
 def _run_tool(
-    call: ToolCall, catalog: list[CatalogEntry], bundle: ContextBundle | None
+    call: ToolCall, catalog: list[CatalogEntry], bundle: ContextBundle | None, tour: str | None
 ) -> tuple[dict | None, str]:
-    """Check and run one tool call.
+    """Check and run one tool call (parameters: see :func:`check_tool_call`).
 
     :returns: The UI command (``None`` if rejected or read-only) and the result for the model.
     """
@@ -265,7 +295,7 @@ def _run_tool(
         args = json.loads(call.arguments or "{}")
         if not isinstance(args, dict):
             raise ToolError("arguments must be a JSON object")
-        check_tool_call(call.name, args, catalog, bundle)
+        check_tool_call(call.name, args, catalog, bundle, tour)
         if call.name == "get_prototype_info":
             return None, json.dumps(prototype_facts(bundle), ensure_ascii=False)
         command = to_wire(call.name, args, bundle.manifest.id if bundle else None)
@@ -304,8 +334,9 @@ Tools:
 - Use only project ids and topics from the catalog, and step and anchor ids of the open project.
 - Only the open project has details. For another project you know only its catalog entry: \
 open it with open_project and answer from the catalog entry.
-- show_step and highlight_anchor work only while a tour of the open project runs, that is when \
-the demo state has a current_step. Otherwise call start_tour with the step_id.
+- show_step and highlight_anchor work only while a tour of the open project runs: the demo \
+state has a current_step, or you started the tour in this turn. Otherwise call start_tour with \
+the step_id.
 - If the visitor asks how the open project works or about its architecture, call show_diagram \
 with the diagram whose title fits best, then explain it briefly.
 - If a tool returns an error, correct the call or tell the visitor what is not possible.
@@ -381,14 +412,16 @@ async def run_agent(
     chat = [{"role": m.role, "content": m.content} for m in messages[-MAX_MESSAGES:]]
     instructions = build_instructions(catalog, bundle, demo_state, memory_text(memory))
     transcript = [{"role": "system", "content": instructions}, *chat]
+    tour = bundle.manifest.id if _current_step(bundle, demo_state) else None
     separator = ""  # keeps the texts of two rounds apart
     for round_ in range(MAX_TOOL_ROUNDS + 1):
         results = []
         wrote = False
         async for item in llm.stream(transcript, TOOLS, allow_tools=round_ < MAX_TOOL_ROUNDS):
             if isinstance(item, ToolCall):
-                command, output = _run_tool(item, catalog, bundle)
+                command, output = _run_tool(item, catalog, bundle, tour)
                 if command:
+                    tour = _tour_after(command, tour)
                     yield command
                 results.append(llm.tool_result(item, output))
             elif item:
