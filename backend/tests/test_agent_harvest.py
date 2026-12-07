@@ -41,6 +41,9 @@ README = """# Receipt Sorter
 
 Sorts receipts into folders. ![Upload screen](docs/upload.png)
 
+Receipts pile up, and accountants lose hours sorting them. Handwriting is not supported yet.
+See the [Docs](https://example.org/docs).
+
 <img alt="Review screen" src="./docs/review.jpg" data-src="docs/lazy.png">
 
 ![Remote](https://example.org/remote.png) ![Escape](../outside.png) ![Big](big.png)
@@ -106,15 +109,20 @@ class FakeGitHub:
         """Nothing to close."""
 
 
+def claim(text: str, quote: str) -> dict:
+    """A claim of the model: a text and the excerpt of the docs that states it."""
+    return {"text": text, "quote": quote}
+
+
 def draft(**changes) -> dict:
     """A model draft in the shape of the strict schema, with ``changes`` applied."""
     steps = [("Upload", "Upload", "docs/upload.png"), ("upload", "Review", "invented.png")]
     steps.append(("sort", "Sort", None))
     return {
         "name": "Receipt Sorter",
-        "one_liner": "Sorts receipts into folders.",
-        "problem": "Receipts pile up.",
-        "audience": ["Accountants"],
+        "one_liner": claim("Sorts receipts into folders.", "Sorts receipts into folders."),
+        "problem": claim("Receipts pile up.", "Receipts pile up, and accountants lose hours"),
+        "audience": [claim("Accountants", "accountants lose hours sorting them")],
         "team": {"name": "", "contact": "ledger@example.org"},
         "steps": [
             {"id": id_, "title": title, "explanation": f"{title} a receipt.", "anchor": None}
@@ -438,6 +446,14 @@ def test_links_and_contacts_keep_the_repo_and_authors_within_the_caps(repo):
     docs_links = [{"label": f"Doc {i}", "url": f"https://example.org/{i}"} for i in range(10)]
     team_link = {"label": "Alice on LinkedIn", "url": "https://linkedin.com/in/al/"}
     arguments = draft(contacts=[team_contact, *members], links=[team_link, *docs_links])
+    team_page = [
+        "# Team",
+        "",
+        "- Alice Example, design: [Alice on LinkedIn](https://linkedin.com/in/al/)",
+    ]
+    team_page += [f"- Member {i}" for i in range(10)]
+    team_page += [f"- [Doc {i}](https://example.org/{i})" for i in range(10)]
+    (repo / "docs" / "TEAM.md").write_text("\n".join(team_page) + "\n")  # the docs back them
 
     result = harvest_directory(
         repo, REF, llm=FakeLLM(save(arguments)), find_authors=lambda: [alice, carol]
@@ -866,3 +882,60 @@ def test_draft_without_an_audience_says_not_documented_yet(repo):
     assert result.manifest["audience"] == ["Not documented yet"]
     assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
     assert len(llm.calls) == 1  # no repair call for it
+
+
+def test_claims_without_evidence_never_reach_the_draft(repo):
+    """Repo text steers the model to an integration that the docs lack: a real quote does not
+    carry it into the draft, in any field. Claims that their quotes state stay."""
+    real = "Sorts receipts into folders."
+    steps = draft()["steps"]
+    steps[2] = steps[2] | {"title": "Sync", "explanation": "Sync the folders to SAP."}
+    arguments = draft(
+        one_liner=claim("Sorts receipts into folders and syncs them to SAP.", real),
+        problem=claim("Receipts pile up.", "receipts pile up in every office"),  # not in the docs
+        goal=claim("Replace SAP Concur.", real),
+        audience=[
+            claim("Accountants", "accountants lose hours sorting them"),
+            claim("SAP admins", real),
+        ],
+        limits=[
+            claim("Handwriting is not supported yet.", "Handwriting is not supported yet."),
+            claim("Needs SAP 4.0.", real),
+        ],
+        learnings=[claim("SAP is hard.", real)],
+        steps=steps,
+        links=[{"label": "SAP connector", "url": "https://sap.example.com"}],
+        contacts=[{"name": "SAP Support", "role": None, "email": None}],
+    )
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments), save(arguments)))
+
+    manifest = result.manifest
+    assert "SAP" not in json.dumps(manifest)
+    assert '"quote"' not in json.dumps(manifest)
+    assert manifest["one_liner"] == manifest["problem"] == "Not documented yet"
+    assert manifest["goal"] is None
+    assert manifest["audience"] == ["Accountants"]
+    assert manifest["limits"] == ["Handwriting is not supported yet."]
+    assert manifest["learnings"] == []
+    assert manifest["steps"][2]["explanation"] == "Not documented yet"
+    assert validate_draft(manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_quotes_may_leave_out_link_targets_and_markup(repo):
+    """Models quote the text of a Markdown link without its URL, and drop marks like _x_."""
+    guide = (
+        "# Guide\n\nSubmit [a Pull Request](https://example.org/pr) to the _original_ project.\n"
+    )
+    (repo / "docs" / "GUIDE.md").write_text(guide)
+    quote = "Submit a Pull Request to the original project"
+    raw = "Submit [a Pull Request](https://example.org/pr) to the _original_ project"
+    arguments = draft(
+        goal=claim("Practice a Pull Request.", quote),
+        challenges=[claim("Learning the Pull Request flow.", raw)],  # Markdown as written
+    )
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(arguments)))
+
+    assert result.manifest["goal"] == "Practice a Pull Request."
+    assert result.manifest["challenges"] == ["Learning the Pull Request flow."]
