@@ -25,6 +25,7 @@ from showroom.agent.harvest import (
     harvest_directory,
 )
 from showroom.agent.llm import ToolCall
+from showroom.agent.preview import Preview
 from showroom.config import REPO_ROOT
 from showroom.harvest import HarvestError, load_harvester
 from showroom.ingestion.extract import MAX_ASSET_BYTES
@@ -135,6 +136,15 @@ def save(arguments: dict, call_id: str = "call-1") -> list:
     return [ToolCall(id=call_id, name=TOOL, arguments=json.dumps(arguments))]
 
 
+FAKE_PREVIEW = Preview(gif=b"GIF89a planet", png=b"PNG planet", source="procedural")
+
+
+@pytest.fixture(autouse=True)
+def fake_preview(monkeypatch):
+    """A fixed planet: the real one takes about 3 s per harvest."""
+    monkeypatch.setattr(harvest_module, "procedural_preview", lambda *args, **kwargs: FAKE_PREVIEW)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """A prototype folder without showroom.yaml: README, FAQ, two images, and decoys."""
@@ -157,8 +167,9 @@ def test_repo_without_manifest_gives_a_draft_that_passes_validation(repo):
 
     assets = [asset.path for asset in result.assets]
     assert validate_draft(result.manifest, assets) == []
-    # Only local images inside the folder: no URL, nothing outside, nothing over 4 MB.
-    assert assets == ["docs/upload.png", "docs/review.jpg"]
+    # Only local images inside the folder: no URL, nothing outside, nothing over 4 MB; then the
+    # planet preview.
+    assert assets == ["docs/upload.png", "docs/review.jpg", "preview.gif"]
     manifest = result.manifest
     assert manifest["id"] == "receipt-sorter"
     assert manifest["demo"] == {"mode": "captured"}
@@ -477,11 +488,11 @@ def test_repo_without_images_gets_the_placeholder(tmp_path):
 
     result = harvest_directory(tmp_path, REF, llm=FakeLLM(save(draft(steps=steps))))
 
-    (asset,) = result.assets
-    assert asset.path == "placeholder.png"
+    asset, planet = result.assets
+    assert (asset.path, planet.path) == ("placeholder.png", "preview.gif")
     assert asset.content.startswith(b"\x89PNG") and len(asset.content) <= 20_000
     assert {step["image"] for step in result.manifest["steps"]} == {"placeholder.png"}
-    assert validate_draft(result.manifest, [asset.path]) == []  # the publish check
+    assert validate_draft(result.manifest, [asset.path, planet.path]) == []  # the publish check
 
 
 def test_model_error_text_stays_out_of_the_log(repo, caplog):
@@ -626,7 +637,11 @@ def test_image_links_that_the_file_system_rejects_are_skipped(repo):
 
     result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
 
-    assert sorted(asset.path for asset in result.assets) == ["docs/review.jpg", "docs/upload.png"]
+    assert sorted(asset.path for asset in result.assets) == [
+        "docs/review.jpg",
+        "docs/upload.png",
+        "preview.gif",
+    ]
 
 
 def prompt_of(llm: FakeLLM) -> str:
@@ -729,3 +744,64 @@ def test_a_readme_too_large_for_the_budget_is_cut(client, tmp_path):
     assert len(response.content) <= 3_100_000
     (readme,) = [doc for doc in response.json()["documents"] if doc["kind"] == "readme"]
     assert readme["content"].endswith("[truncated]")
+
+
+@pytest.mark.parametrize("path", ["markdown", "showroom.yaml"])
+def test_draft_gets_the_procedural_preview(repo, tmp_path, path):
+    """Without a preview of its own, the draft shows the planet of showroom.agent.preview."""
+    if path == "markdown":
+        folder, llm = repo, FakeLLM(save(draft()))
+    else:
+        folder, llm = shutil.copytree(SAMPLE, tmp_path / "sample"), None
+        manifest_file = folder / "showroom.yaml"
+        manifest_file.write_text(manifest_file.read_text().replace("preview: assets/", "# "))
+
+    result = harvest_directory(folder, REF, llm=llm)
+
+    assert result.manifest["preview"] == "preview.gif"
+    (gif,) = [asset for asset in result.assets if asset.path == "preview.gif"]
+    assert (gif.media_type, gif.content) == ("image/gif", FAKE_PREVIEW.gif)
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_team_preview_is_kept():
+    """A showroom.yaml with a preview keeps it; no planet is added."""
+    result = harvest_directory(SAMPLE, REF)
+
+    assert result.manifest["preview"] == "assets/preview.gif"
+    assert "preview.gif" not in [asset.path for asset in result.assets]
+
+
+@pytest.mark.parametrize(
+    "planet",
+    [RuntimeError("no font"), FAKE_PREVIEW.model_copy(update={"gif": b"G" * 300_001})],
+    ids=["error", "too large"],
+)
+def test_draft_without_a_usable_preview_stays_valid(repo, monkeypatch, planet):
+    """A failing or too large planet leaves the draft without a preview."""
+
+    def make_planet(*args, **kwargs):
+        if isinstance(planet, Exception):
+            raise planet
+        return planet
+
+    monkeypatch.setattr(harvest_module, "procedural_preview", make_planet)
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
+
+    assert not result.manifest.get("preview")
+    assert "preview.gif" not in [asset.path for asset in result.assets]
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_repo_image_at_the_preview_path_is_kept(repo):
+    """The planet never replaces an image of the repository that has the same path."""
+    (repo / "preview.gif").write_bytes(b"GIF89a team image")
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text() + "![Team](preview.gif)\n")
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
+
+    (gif,) = [asset for asset in result.assets if asset.path == "preview.gif"]
+    assert gif.content == b"GIF89a team image"
+    assert not result.manifest.get("preview")

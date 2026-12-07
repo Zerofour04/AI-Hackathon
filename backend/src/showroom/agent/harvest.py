@@ -53,6 +53,7 @@ from ..models import AssetFile, Diagram, Document
 from ..submissions import validate_draft
 from . import people
 from .llm import LLMClient, OpenAIClient, ToolCall, openai_api_key
+from .preview import MAX_GIF_BYTES, procedural_preview
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +80,8 @@ MIN_DOC_CHARS = 1_000
 MAX_IMAGES = 5
 MAX_STEPS = 5
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+PREVIEW_PATH = "preview.gif"
+"""Asset path of the procedural planet that a draft without a preview gets."""
 PLACEHOLDER = Path(__file__).with_name("placeholder.png")
 """Step image (640x360 PNG, "No screenshot yet") for repositories whose docs show no image."""
 SKIPPED_DOCS = {
@@ -297,16 +300,17 @@ def harvest_directory(
         except ManifestError as exc:
             manifest_problems = exc.problems
         else:  # a valid showroom.yaml: the team's own data, no model call
-            manifest = extracted.manifest.model_dump(mode="json")
+            # One asset per path: steps may show the same image.
+            assets = [
+                AssetFile.from_file(path, file) for path, file in dict(extracted.assets).items()
+            ]
+            manifest, assets = _with_preview(extracted.manifest.model_dump(mode="json"), assets)
             documents, diagrams = _within_budget(manifest, extracted.documents, extracted.diagrams)
             return HarvestResult(
                 manifest=manifest,
                 documents=documents,
                 diagrams=diagrams,
-                # One asset per path: steps may show the same image.
-                assets=[
-                    AssetFile.from_file(path, file) for path, file in dict(extracted.assets).items()
-                ],
+                assets=assets,
                 commit_sha=sha,
             )
 
@@ -327,13 +331,11 @@ def harvest_directory(
         _finish, ref=ref, documents=documents, images=image_paths, authors=authors
     )
     manifest = asyncio.run(_ask(llm, prompt, finish, deadline or time.monotonic() + BUDGET_S))
+    assets = [AssetFile.from_file(path, file) for path, file in image_files.items()]
+    manifest, assets = _with_preview(manifest, assets)
     documents, diagrams = _within_budget(manifest, documents, _collect_diagrams(repo_dir))
     return HarvestResult(
-        manifest=manifest,
-        documents=documents,
-        diagrams=diagrams,
-        assets=[AssetFile.from_file(path, file) for path, file in image_files.items()],
-        commit_sha=sha,
+        manifest=manifest, documents=documents, diagrams=diagrams, assets=assets, commit_sha=sha
     )
 
 
@@ -728,6 +730,27 @@ def _collect_diagrams(repo_dir: Path) -> list[Diagram]:
         text = path.read_text(encoding="utf-8", errors="replace")
         diagrams += extract_mermaid(text, path.relative_to(repo_dir).as_posix())
     return diagrams[:MAX_DIAGRAMS_TOTAL]
+
+
+def _with_preview(manifest: dict, assets: list[AssetFile]) -> tuple[dict, list[AssetFile]]:
+    """Add the procedural planet of :mod:`.preview` as the draft's preview (about 3 s).
+
+    Only if the manifest has no preview and no image of the repository uses
+    :data:`PREVIEW_PATH`. The preview is decoration: if drawing it fails, or its GIF is over
+    :data:`~.preview.MAX_GIF_BYTES`, the draft stays without one.
+    """
+    if manifest.get("preview") or PREVIEW_PATH in {asset.path for asset in assets}:
+        return manifest, assets
+    try:
+        gif = procedural_preview(manifest["id"], manifest.get("topic")).gif
+    except Exception as exc:  # decoration only: a broken planet must not fail the harvest
+        log.warning("Preview failed: %s", type(exc).__name__)
+        return manifest, assets
+    if len(gif) > MAX_GIF_BYTES:
+        log.warning("Preview GIF has %d bytes, over the limit", len(gif))
+        return manifest, assets
+    preview = AssetFile(path=PREVIEW_PATH, media_type="image/gif", content=gif)
+    return manifest | {"preview": PREVIEW_PATH}, [*assets, preview]
 
 
 def _within_budget(
