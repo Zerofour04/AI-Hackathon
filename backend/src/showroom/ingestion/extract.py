@@ -1,18 +1,21 @@
 """Extract everything the showroom needs from a prototype repository on disk."""
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..manifest.loader import load_manifest
+from ..manifest.loader import ManifestError, load_manifest
 from ..manifest.schema import Manifest
 from ..models import Diagram, Document
 
 MERMAID_BLOCK = re.compile(r"^```mermaid[ \t]*\n(.*?)^```", re.DOTALL | re.MULTILINE)
-HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
+HEADING = re.compile(r"^#{1,6}[ \t]+([^\n]+?)[ \t]*#*[ \t]*$", re.MULTILINE)
 SKIPPED_DIRS = {"node_modules", ".git", ".venv", "venv", "dist", "build", "__pycache__"}
 MAX_MARKDOWN_FILES = 200
 MAX_MARKDOWN_BYTES = 1024 * 1024
+MAX_DIAGRAMS_PER_FILE = 20
+MAX_DIAGRAMS_TOTAL = 100
 
 
 @dataclass
@@ -31,14 +34,15 @@ def extract_from_directory(repo_dir: Path) -> ExtractedPrototype:
         documents.append(_read_document(repo_dir, manifest.docs.faq, "faq"))
     documents += [_read_document(repo_dir, path, "doc") for path in manifest.docs.extra]
 
-    diagrams = [
-        diagram
-        for md_file in _markdown_files(repo_dir)
-        for diagram in extract_mermaid(
+    diagrams: list[Diagram] = []
+    for md_file in _markdown_files(repo_dir):
+        diagrams += extract_mermaid(
             md_file.read_text(encoding="utf-8", errors="replace"),
             md_file.relative_to(repo_dir).as_posix(),
         )
-    ]
+        if len(diagrams) >= MAX_DIAGRAMS_TOTAL:
+            diagrams = diagrams[:MAX_DIAGRAMS_TOTAL]
+            break
 
     assets = [(s.image, repo_dir / s.image) for s in manifest.steps if s.image]
     return ExtractedPrototype(manifest, documents, diagrams, assets)
@@ -46,21 +50,28 @@ def extract_from_directory(repo_dir: Path) -> ExtractedPrototype:
 
 def extract_mermaid(markdown: str, source_path: str) -> list[Diagram]:
     """Return every ```mermaid block, titled with the closest heading above it."""
+    headings = [(m.start(), m.group(1)) for m in HEADING.finditer(markdown)]
+    positions = [start for start, _ in headings]
     diagrams = []
     for match in MERMAID_BLOCK.finditer(markdown):
-        headings = HEADING.findall(markdown, 0, match.start())
+        index = bisect_left(positions, match.start()) - 1
         diagrams.append(
             Diagram(
-                title=headings[-1] if headings else None,
+                title=headings[index][1] if index >= 0 else None,
                 source_path=source_path,
                 mermaid=match.group(1).strip(),
             )
         )
+        if len(diagrams) >= MAX_DIAGRAMS_PER_FILE:
+            break
     return diagrams
 
 
 def _read_document(repo_dir: Path, path: str, kind: str) -> Document:
-    content = (repo_dir / path).read_text(encoding="utf-8", errors="replace")
+    file = repo_dir / path
+    if file.stat().st_size > MAX_MARKDOWN_BYTES:
+        raise ManifestError([f"document too large (max {MAX_MARKDOWN_BYTES} bytes): {path}"])
+    content = file.read_text(encoding="utf-8", errors="replace")
     return Document(kind=kind, path=path, content=content)
 
 

@@ -43,3 +43,13 @@ def test_parse_github_url():
     ref = parse_github_url("https://github.com/team/app/tree/dev")
     assert ref.ref == "dev"
     assert ref.canonical_url == "https://github.com/team/app/tree/dev"
+
+
+def test_heading_title_does_not_cross_lines():
+    diagrams = extract_mermaid("#\n\n```mermaid\ngraph TD\n```\n", "a.md")
+    assert diagrams[0].title is None
+
+
+def test_many_diagrams_are_capped():
+    markdown = "```mermaid\ngraph TD\n```\n" * 100
+    assert len(extract_mermaid(markdown, "a.md")) == 20

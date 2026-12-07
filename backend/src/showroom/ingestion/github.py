@@ -13,6 +13,8 @@ GITHUB_URL = re.compile(
     r"(?:/tree/(?P<ref>[^/?#]+))?/?$"
 )
 API = "https://api.github.com"
+MAX_ARCHIVE_MEMBERS = 20_000
+UNCOMPRESSED_FACTOR = 4  # unpacked size may be at most 4x the download limit
 
 
 class GitHubError(Exception):
@@ -67,12 +69,26 @@ class GitHubClient:
                     archive.write(chunk)
             archive.seek(0)
             with tarfile.open(fileobj=archive, mode="r:gz") as tar:
-                tar.extractall(dest, filter="data")
+                members = self._checked_members(tar)
+                tar.extractall(dest, members=members, filter="data")
 
         roots = [p for p in dest.iterdir() if p.is_dir()]
         if len(roots) != 1:
             raise GitHubError("unexpected tarball layout")
         return roots[0]
+
+    def _checked_members(self, tar: tarfile.TarFile) -> list[tarfile.TarInfo]:
+        """Guard against decompression bombs before anything is written to disk."""
+        total = 0
+        members = []
+        for member in tar:
+            members.append(member)
+            if len(members) > MAX_ARCHIVE_MEMBERS:
+                raise GitHubError(f"repository has more than {MAX_ARCHIVE_MEMBERS} files")
+            total += member.size
+            if total > self._max_bytes * UNCOMPRESSED_FACTOR:
+                raise GitHubError("repository is too large when unpacked")
+        return members
 
     def close(self) -> None:
         self._http.close()
