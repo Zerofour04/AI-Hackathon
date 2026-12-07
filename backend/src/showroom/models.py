@@ -113,7 +113,7 @@ class CreateEvent(BaseModel):
 
 # --- Submissions (self-service onboarding) -----------------------------------
 
-SubmissionStatus = Literal["draft", "failed", "published"]
+SubmissionStatus = Literal["pending", "draft", "failed", "published"]
 
 
 class CreateSubmission(BaseModel):

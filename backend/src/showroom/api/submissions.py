@@ -86,8 +86,8 @@ def update_submission(submission_id: EditableSubmission, body: UpdateSubmission,
     """Replace the draft dataset with the team's edited version. Requires X-Edit-Token."""
     if len(json.dumps(body.manifest)) > MAX_DRAFT_BYTES:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "draft is too large")
-    if submissions.get_submission(conn, submission_id).status == "failed":
-        raise HTTPException(status.HTTP_409_CONFLICT, "the harvest failed; submit again")
+    if submissions.get_submission(conn, submission_id).status in ("failed", "pending"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "the draft is not editable")
     return submissions.update_draft(conn, submission_id, body.manifest)
 
 

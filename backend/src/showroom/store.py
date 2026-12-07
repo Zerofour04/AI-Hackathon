@@ -33,15 +33,16 @@ def save_prototype(
     diagrams: list[Diagram],
     assets: list[AssetFile],
     source: Source,
+    publisher_submission_id: str | None = None,
 ) -> None:
     """Insert or fully replace a prototype with its documents, diagrams and assets."""
     m = manifest
     with conn.transaction():
         conn.execute("DELETE FROM prototypes WHERE id = ?", (m.id,))
         conn.execute(
-            "INSERT INTO prototypes"
-            " (id, name, source_kind, source_url, commit_sha, manifest_json, extracted_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO prototypes (id, name, source_kind, source_url, commit_sha,"
+            " manifest_json, extracted_at, publisher_submission_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 m.id,
                 m.name,
@@ -50,6 +51,7 @@ def save_prototype(
                 source.commit_sha,
                 m.model_dump_json(),
                 source.extracted_at.isoformat(),
+                publisher_submission_id,
             ),
         )
         conn.executemany(

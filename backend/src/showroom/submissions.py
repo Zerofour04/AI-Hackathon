@@ -47,40 +47,46 @@ def create_submission(
 ) -> SubmissionCreated:
     ip_hash = _hash(client_ip, ip_secret)
     since = (_now() - timedelta(hours=1)).isoformat()
-    recent = conn.execute(
-        "SELECT COUNT(*) AS n FROM submissions WHERE ip_hash = ? AND created_at > ?",
-        (ip_hash, since),
-    ).fetchone()["n"]
-    if recent >= per_hour:
-        raise RateLimitError(f"at most {per_hour} submissions per hour")
-    total = conn.execute(
-        "SELECT COUNT(*) AS n FROM submissions WHERE created_at > ?", (since,)
-    ).fetchone()["n"]
-    if total >= per_hour_total:
-        raise RateLimitError("too many submissions right now; please try again later")
-
-    result, error = _run_harvester(harvester, github_url)
     submission_id = str(uuid.uuid4())
     edit_token = secrets.token_urlsafe(24)
     now = _now().isoformat()
-    with conn.transaction():
+
+    # Count and reserve the slot in one locked transaction before the (slow) harvest, so
+    # parallel requests cannot all pass the limits.
+    with conn.transaction(lock="submissions:rate-limit"):
+        recent = conn.execute(
+            "SELECT COUNT(*) AS n FROM submissions WHERE ip_hash = ? AND created_at > ?",
+            (ip_hash, since),
+        ).fetchone()["n"]
+        if recent >= per_hour:
+            raise RateLimitError(f"at most {per_hour} submissions per hour")
+        total = conn.execute(
+            "SELECT COUNT(*) AS n FROM submissions WHERE created_at > ?", (since,)
+        ).fetchone()["n"]
+        if total >= per_hour_total:
+            raise RateLimitError("too many submissions right now; please try again later")
         conn.execute(
             "INSERT INTO submissions (id, github_url, status, manifest_json, documents_json,"
-            " diagrams_json, commit_sha, error, prototype_id, edit_token_hash, ip_hash,"
-            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+            " diagrams_json, edit_token_hash, ip_hash, created_at, updated_at)"
+            " VALUES (?, ?, 'pending', '{}', '[]', '[]', ?, ?, ?, ?)",
+            (submission_id, github_url, _hash(edit_token, ""), ip_hash, now, now),
+        )
+
+    result, error = _run_harvester(harvester, github_url)
+
+    with conn.transaction():
+        conn.execute(
+            "UPDATE submissions SET status = ?, manifest_json = ?, documents_json = ?,"
+            " diagrams_json = ?, commit_sha = ?, error = ?, updated_at = ? WHERE id = ?",
             (
-                submission_id,
-                github_url,
                 "failed" if error else "draft",
                 json.dumps(result.manifest if result else {}),
                 _dump_list(result.documents if result else []),
                 _dump_list(result.diagrams if result else []),
                 result.commit_sha if result else None,
                 error,
-                _hash(edit_token, ""),
-                ip_hash,
-                now,
-                now,
+                _now().isoformat(),
+                submission_id,
             ),
         )
         if result:
@@ -110,7 +116,7 @@ def get_submission(conn: Connection, submission_id: str) -> SubmissionView:
         github_url=row["github_url"],
         status=row["status"],
         manifest=manifest,
-        problems=[] if row["status"] == "failed" else validate_draft(manifest, assets),
+        problems=[] if row["status"] in ("failed", "pending") else validate_draft(manifest, assets),
         error=row["error"],
         prototype_id=row["prototype_id"],
         documents=json.loads(row["documents_json"]),
@@ -133,35 +139,45 @@ def publish(conn: Connection, submission_id: str) -> SubmissionView:
     view = get_submission(conn, submission_id)
     if view.status == "failed":
         raise PublishError(["the harvest failed; submit the repository again"])
+    if view.status == "pending":
+        raise PublishError(["the harvest is still running"])
     if view.problems:
         raise PublishError(view.problems)
 
     manifest = Manifest.model_validate(view.manifest)
-    # Only the submission that first published a prototype may update it. Matching the
-    # GitHub URL is not enough: anyone can submit a public repository.
-    if store.get_source(conn, manifest.id) and _publisher(conn, manifest.id) != submission_id:
-        raise PublishError(
-            [f"id '{manifest.id}' is already used by another prototype; choose another id"],
-            conflict=True,
-        )
-
     commit_sha = conn.execute(
         "SELECT commit_sha FROM submissions WHERE id = ?", (submission_id,)
     ).fetchone()["commit_sha"]
     source = Source(kind="github", url=view.github_url, commit_sha=commit_sha, extracted_at=_now())
-    store.save_prototype(
-        conn,
-        manifest,
-        view.documents,
-        view.diagrams,
-        _assets(conn, submission_id),
-        source,
-    )
-    conn.execute(
-        "UPDATE submissions SET status = 'published', prototype_id = ?, updated_at = ?"
-        " WHERE id = ?",
-        (manifest.id, _now().isoformat(), submission_id),
-    )
+    assets = _assets(conn, submission_id)
+
+    # The ownership check and the write run in one locked transaction, so two concurrent
+    # publishes of the same id cannot both pass the check.
+    with conn.transaction(lock=f"prototype:{manifest.id}"):
+        existing = conn.execute(
+            "SELECT publisher_submission_id FROM prototypes WHERE id = ?", (manifest.id,)
+        ).fetchone()
+        # Only the submission that published a prototype may update it. Matching the GitHub
+        # URL is not enough: anyone can submit a public repository.
+        if existing and existing["publisher_submission_id"] != submission_id:
+            raise PublishError(
+                [f"id '{manifest.id}' is already used by another prototype; choose another id"],
+                conflict=True,
+            )
+        store.save_prototype(
+            conn,
+            manifest,
+            view.documents,
+            view.diagrams,
+            assets,
+            source,
+            publisher_submission_id=submission_id,
+        )
+        conn.execute(
+            "UPDATE submissions SET status = 'published', prototype_id = ?, updated_at = ?"
+            " WHERE id = ?",
+            (manifest.id, _now().isoformat(), submission_id),
+        )
     return get_submission(conn, submission_id)
 
 
@@ -190,15 +206,6 @@ def _run_harvester(
     except Exception:
         log.exception("Harvester crashed for %s", github_url)
         return None, "the harvest failed unexpectedly; please try again later"
-
-
-def _publisher(conn: Connection, prototype_id: str) -> str | None:
-    row = conn.execute(
-        "SELECT id FROM submissions WHERE prototype_id = ? AND status = 'published'"
-        " ORDER BY created_at LIMIT 1",
-        (prototype_id,),
-    ).fetchone()
-    return row["id"] if row else None
 
 
 def _asset_paths(conn: Connection, submission_id: str) -> list[str]:

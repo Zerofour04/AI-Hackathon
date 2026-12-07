@@ -165,3 +165,27 @@ def test_basic_harvest_never_uses_the_server_token(monkeypatch):
         harvest.basic_harvest(URL)
     harvest.get_settings.cache_clear()
     assert used_tokens == [None]
+
+
+def test_ownership_is_not_inherited_after_the_prototype_was_deleted(api):
+    def publish_new():
+        body = submit(api).json()
+        headers = {"X-Edit-Token": body["edit_token"]}
+        draft = DRAFT | {"limits": ["x"]}
+        api.put(f"/api/submissions/{body['id']}", json={"manifest": draft}, headers=headers)
+        api.post(f"/api/submissions/{body['id']}/publish", headers=headers)
+        return body["id"], headers
+
+    old_id, old_headers = publish_new()
+    admin = {"X-Admin-Token": "secret"}
+    assert api.delete("/api/prototypes/meeting-bot", headers=admin).status_code == 204
+
+    publish_new()  # another team now owns the id
+    response = api.post(f"/api/submissions/{old_id}/publish", headers=old_headers)
+    assert response.status_code == 409
+
+
+def test_failed_harvest_still_counts_toward_the_limit(api):
+    for _ in range(5):
+        assert submit(api, "https://github.com/team/broken").json()["status"] == "failed"
+    assert submit(api).status_code == 429

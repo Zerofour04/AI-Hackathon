@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS prototypes (
     source_url    TEXT,
     commit_sha    TEXT,
     manifest_json TEXT NOT NULL,
-    extracted_at  TEXT NOT NULL
+    extracted_at  TEXT NOT NULL,
+    -- Submission that published this prototype; only it may update it. NULL for admin ingests.
+    publisher_submission_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS documents (
@@ -60,7 +62,7 @@ CREATE TABLE IF NOT EXISTS memory (
 CREATE TABLE IF NOT EXISTS submissions (
     id              TEXT PRIMARY KEY,
     github_url      TEXT NOT NULL,
-    status          TEXT NOT NULL CHECK (status IN ('draft', 'failed', 'published')),
+    status          TEXT NOT NULL CHECK (status IN ('pending', 'draft', 'failed', 'published')),
     manifest_json   TEXT NOT NULL,
     documents_json  TEXT NOT NULL,
     diagrams_json   TEXT NOT NULL,
@@ -109,6 +111,7 @@ class Connection:
     def __init__(self, raw: Any, dialect: str):
         self.raw = raw
         self.dialect = dialect
+        self._depth = 0
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> Any:
         return self.raw.execute(self._sql(sql), params)
@@ -123,24 +126,49 @@ class Connection:
             self.raw.executemany(sql, rows)
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
-        if self.dialect == "postgres":
-            with self.raw.transaction():
-                yield
-        else:
-            self.raw.execute("BEGIN")
+    def transaction(self, lock: str | None = None) -> Iterator[None]:
+        """Run a block atomically. Nested calls join the outer transaction.
+
+        With `lock`, concurrent transactions using the same lock key run one after another
+        (Postgres advisory lock; SQLite serializes all writers with BEGIN IMMEDIATE).
+        """
+        if self._depth:
+            self._depth += 1
             try:
                 yield
-            except BaseException:
-                self.raw.execute("ROLLBACK")
-                raise
-            self.raw.execute("COMMIT")
+            finally:
+                self._depth -= 1
+            return
+
+        self._depth = 1
+        try:
+            if self.dialect == "postgres":
+                with self.raw.transaction():
+                    if lock:
+                        self.raw.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (lock,))
+                    yield
+            else:
+                self.raw.execute("BEGIN IMMEDIATE")
+                try:
+                    yield
+                except BaseException:
+                    self.raw.execute("ROLLBACK")
+                    raise
+                self.raw.execute("COMMIT")
+        finally:
+            self._depth = 0
 
     def init_schema(self) -> None:
         if self.dialect == "postgres":
             self.raw.execute(SCHEMA.format(**POSTGRES_TYPES))
+            self.raw.execute(
+                "ALTER TABLE prototypes ADD COLUMN IF NOT EXISTS publisher_submission_id TEXT"
+            )
         else:
             self.raw.executescript(SCHEMA.format(**SQLITE_TYPES))
+            columns = {row["name"] for row in self.raw.execute("PRAGMA table_info(prototypes)")}
+            if "publisher_submission_id" not in columns:
+                self.raw.execute("ALTER TABLE prototypes ADD COLUMN publisher_submission_id TEXT")
 
     def close(self) -> None:
         self.raw.close()
