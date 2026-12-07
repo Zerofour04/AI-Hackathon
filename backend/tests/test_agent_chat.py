@@ -28,6 +28,7 @@ from showroom.models import ChatMessage, Document
 
 BUNDLES = seeded_bundles()
 LIVE, CAPTURED = BUNDLES["invoice-ai"], BUNDLES["meeting-notes"]
+NO_DIAGRAMS = LIVE.model_copy(update={"diagrams": []})
 CATALOG = [
     CatalogEntry(id="invoice-ai", name="Invoice AI", one_liner="Reads invoices.", topic="finance"),
     CatalogEntry(id="meeting-notes", name="Notes", one_liner="Summarizes meetings.", topic="ai"),
@@ -136,6 +137,12 @@ def test_unknown_ids_are_dropped_and_reported_to_the_model():
             {"anchor_id": "cost-summary"},
             {"type": "highlightAnchor", "anchorId": "cost-summary"},
         ),
+        (
+            "show_diagram",
+            {"diagram_index": 0},
+            {"type": "showDiagram", "id": "invoice-ai", "index": 0},
+        ),
+        ("close_diagram", {}, {"type": "closeDiagram"}),
         ("close_detail", {}, {"type": "closeDetail"}),
         ("end_tour", {}, {"type": "endTour"}),
     ],
@@ -143,7 +150,7 @@ def test_unknown_ids_are_dropped_and_reported_to_the_model():
 def test_accepted_calls_map_to_frontend_commands(tool, args, command):
     """Each UI tool passes the guard with valid ids and maps to its commands.ts object."""
     check_tool_call(tool, args, CATALOG, LIVE)
-    assert to_wire(tool, args) == command
+    assert to_wire(tool, args, LIVE.manifest.id) == command
 
 
 @pytest.mark.parametrize(
@@ -158,6 +165,10 @@ def test_accepted_calls_map_to_frontend_commands(tool, args, command):
         ("highlight_anchor", {"anchor_id": "upload"}, CAPTURED, "captured demo"),
         ("highlight_anchor", {"anchor_id": "upload"}, LIVE, "unknown anchor id 'upload'"),
         ("get_prototype_info", {}, None, "no project is open"),
+        ("show_diagram", {"diagram_index": 0}, None, "no project is open"),
+        ("show_diagram", {"diagram_index": 1}, LIVE, "unknown diagram index 1; valid: 0 to 0"),
+        ("show_diagram", {"diagram_index": -1}, LIVE, "unknown diagram index -1"),
+        ("show_diagram", {"diagram_index": 0}, NO_DIAGRAMS, "has no diagrams"),
         ("delete_project", {}, LIVE, "unknown tool"),
     ],
 )
@@ -192,6 +203,7 @@ def test_instructions_hold_the_honest_context():
     assert "No ERP integration (SAP, DATEV) yet; export is CSV only." in prompt
     assert '<document path="README.md">' in prompt and "[cut]" in prompt and len(prompt) < 20_000
     assert '{"current_step": "review"}' in prompt
+    assert "Diagrams of the open project (diagram_index: title): 0: Architecture" in prompt
     assert "<memory>\nuser: SAP?\n</memory>" in prompt
 
 
@@ -228,7 +240,11 @@ def test_remembered_turns_reach_the_prompt(tmp_path, monkeypatch):
 def test_chat_route_streams_the_agent(client):
     """Behind POST /api/chat the agent's text and commands pass the backend guard unchanged."""
     llm = FakeLLM(
-        ["Here are the costs.", tool_call("start_tour", project_id="invoice-ai", step_id="costs")],
+        [
+            "Here are the costs.",
+            tool_call("start_tour", project_id="invoice-ai", step_id="costs"),
+            tool_call("show_diagram", diagram_index=0),
+        ],
         [],
     )
     client.app.state.agent = functools.partial(run_agent, llm=llm)
@@ -237,6 +253,7 @@ def test_chat_route_streams_the_agent(client):
     assert response.text.split("\n\n") == [
         'event: text\ndata: {"delta": "Here are the costs."}',
         'event: action\ndata: {"type": "startTour", "id": "invoice-ai", "stepId": "costs"}',
+        'event: action\ndata: {"type": "showDiagram", "id": "invoice-ai", "index": 0}',
         "event: done\ndata: {}",
         "",
     ]

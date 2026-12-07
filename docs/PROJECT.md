@@ -166,7 +166,7 @@ steps:
 
 - System prompt: role, honesty rules, tool usage rules, answer in the visitor's language (German or English) in 2–5 sentences, persona (stretch).
 - Catalog of all published prototypes (`id`, `name`, `one_liner`, `topic`): the allow-list for navigation.
-- Manifest of the open prototype (compact form, with the card fields) and the titles of its Mermaid diagrams.
+- Manifest of the open prototype (compact form, with the card fields) and its Mermaid diagrams as a numbered list of titles (the index for `show_diagram`).
 - README + FAQ of the open prototype, cut to a fixed budget (no RAG needed for the MVP).
 - Current demo state, as the frontend sends it (`current_step` while a tour runs).
 - Visitor memory (only with consent): the latest remembered turns.
@@ -181,7 +181,8 @@ steps:
 | `start_tour(project_id, step_id?)` | Start the guided tour, optionally at a step (`startTour`) | id in the catalog; `step_id` only for the open prototype and in its manifest |
 | `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) (`showStep`) | a prototype is open; `step_id` must exist in its manifest |
 | `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") (`highlightAnchor`) | a prototype is open in live mode; `anchor_id` must exist in its manifest |
-| `close_detail()`, `end_tour()` | Close the detail panel, end the tour (`closeDetail`, `endTour`) | none |
+| `show_diagram(diagram_index)` | Open a Mermaid diagram of the open prototype full screen, e.g. the architecture for "How does it work?" (`showDiagram` with the prototype's `id`) | a prototype is open; the index exists in its diagram list |
+| `close_detail()`, `end_tour()`, `close_diagram()` | Close the detail panel, end the tour, close the diagram (`closeDetail`, `endTour`, `closeDiagram`) | none |
 | `get_prototype_info()` | Structured manifest data (limits, team, status, steps, anchors) | read-only; a prototype is open |
 | `request_handover(summary)` *(stretch)* | Visitor wants a call with the team | requires visitor confirmation in the UI |
 | `recommend_prototypes(need)` *(stretch)* | Concierge across all prototypes | read-only |

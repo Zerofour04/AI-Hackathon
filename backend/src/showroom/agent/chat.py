@@ -89,11 +89,19 @@ TOOLS = [
         "parameters": _params(anchor_id=_ID),
     },
     {
+        "name": "show_diagram",
+        "description": "Open a Mermaid diagram of the open project full screen, e.g. its "
+        "architecture when the visitor asks how it works. diagram_index: the number in the open "
+        "project's diagram list.",
+        "parameters": _params(diagram_index={"type": "integer"}),
+    },
+    {
         "name": "close_detail",
         "description": "Close the project detail panel and zoom out.",
         "parameters": _params(),
     },
     {"name": "end_tour", "description": "End the running tour.", "parameters": _params()},
+    {"name": "close_diagram", "description": "Close the open diagram.", "parameters": _params()},
     {
         "name": "get_prototype_info",
         "description": "Read the open project's facts: status, team, steps, anchors, limits and "
@@ -107,13 +115,15 @@ class ToolError(Exception):
     """A rejected tool call; the message goes back to the model so that it can correct the call."""
 
 
-def to_wire(tool: str, args: dict) -> dict:
+def to_wire(tool: str, args: dict, open_project: str | None = None) -> dict:
     """Return the frontend command object for an accepted UI tool call.
 
     The only place that knows the wire format (camelCase, as in ``commands.ts``).
 
     :param tool: Tool name.
     :param args: Checked arguments.
+    :param open_project: ID of the open project. ``showDiagram`` names it, because the route
+        moves its active project on ``openDetail`` and ``startTour``.
     :raises ValueError: If the tool has no UI command.
     """
     match tool:
@@ -132,6 +142,10 @@ def to_wire(tool: str, args: dict) -> dict:
             return {"type": "showStep", "stepId": args["step_id"]}
         case "highlight_anchor":
             return {"type": "highlightAnchor", "anchorId": args["anchor_id"]}
+        case "show_diagram":
+            return {"type": "showDiagram", "id": open_project, "index": args["diagram_index"]}
+        case "close_diagram":
+            return {"type": "closeDiagram"}
         case "close_detail":
             return {"type": "closeDetail"}
         case "end_tour":
@@ -154,7 +168,7 @@ def check_tool_call(
     :param tool: Tool name.
     :param args: Parsed arguments.
     :param catalog: Allow-list for project IDs and topics.
-    :param bundle: The open project: allow-list for step and anchor IDs.
+    :param bundle: The open project: allow-list for step and anchor IDs and diagram indices.
     :raises ToolError: If the call is rejected.
     """
     projects = {entry.id for entry in catalog}
@@ -177,7 +191,9 @@ def check_tool_call(
                 if manifest is None or manifest.id != project_id:
                     raise ToolError("step ids are known only for the open project; omit step_id")
                 _known(args["step_id"], steps, "step id")
-        case "show_step" | "highlight_anchor" | "get_prototype_info" if manifest is None:
+        case "show_step" | "highlight_anchor" | "show_diagram" | "get_prototype_info" if (
+            manifest is None
+        ):
             raise ToolError("no project is open")
         case "show_step":
             _known(args.get("step_id"), steps, "step id")
@@ -185,7 +201,13 @@ def check_tool_call(
             if manifest.demo.mode != "live":
                 raise ToolError("the open project has a captured demo without anchors")
             _known(args.get("anchor_id"), {anchor.id for anchor in manifest.anchors}, "anchor id")
-        case "close_detail" | "end_tour" | "get_prototype_info":
+        case "show_diagram":
+            index, count = args.get("diagram_index"), len(bundle.diagrams)
+            if not count:
+                raise ToolError("the open project has no diagrams")
+            if type(index) is not int or not 0 <= index < count:
+                raise ToolError(f"unknown diagram index {index!r}; valid: 0 to {count - 1}")
+        case "close_detail" | "end_tour" | "close_diagram" | "get_prototype_info":
             pass
         case _:
             raise ToolError(f"unknown tool {tool!r}")
@@ -245,7 +267,7 @@ def _run_tool(
         return None, f"error: {exc}"
     if call.name == "get_prototype_info":
         return None, json.dumps(prototype_facts(bundle), ensure_ascii=False)
-    return to_wire(call.name, args), "ok"
+    return to_wire(call.name, args, bundle.manifest.id if bundle else None), "ok"
 
 
 # --- Prompt -----------------------------------------------------------------------------------
@@ -275,6 +297,8 @@ Tools:
 open it with open_project and answer from the catalog entry.
 - show_step and highlight_anchor work only while a tour of the open project runs, that is when \
 the demo state has a current_step. Otherwise call start_tour with the step_id.
+- If the visitor asks how the open project works, open a fitting diagram with show_diagram \
+(for example the architecture) and explain it briefly.
 - If a tool returns an error, correct the call or tell the visitor what is not possible.
 """
 
@@ -305,8 +329,10 @@ def build_instructions(
                 cut = "\n[cut]" if len(text) < len(doc.content) else ""
                 parts.append(f'<document path="{doc.path}">\n{text}{cut}\n</document>')
         if bundle.diagrams:
-            titles = "; ".join(d.title or d.source_path for d in bundle.diagrams)
-            parts.append(f"Diagrams in the documents: {titles}")
+            listed = "; ".join(
+                f"{index}: {d.title or d.source_path}" for index, d in enumerate(bundle.diagrams)
+            )
+            parts.append(f"Diagrams of the open project (diagram_index: title): {listed}")
     if demo_state:
         parts.append("\n## Demo state\n" + json.dumps(demo_state, ensure_ascii=False))
     if memory:
@@ -333,7 +359,8 @@ async def run_agent(
 
     :param messages: The chat, oldest first.
     :param catalog: All published projects: allow-list for project IDs and topics.
-    :param bundle: The open project, if any: allow-list for step and anchor IDs.
+    :param bundle: The open project, if any: allow-list for step and anchor IDs and diagram
+        indices.
     :param demo_state: What the UI shows, e.g. ``{"current_step": "review"}`` during a tour.
     :param memory: The visitor's stored memory (only with consent).
     :param llm: Model client; default :class:`~showroom.agent.llm.OpenAIClient`.
