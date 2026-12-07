@@ -605,3 +605,41 @@ def test_showroom_yaml_with_aliases_is_not_expanded(repo):
     harvest_directory(repo, REF, llm=llm)
 
     assert "aliases" in prompt_of(llm)
+
+
+def add_big_diagrams(folder: Path, count: int = 6) -> None:
+    """Markdown files with one Mermaid diagram of about 900 KB each (the file limit is 1 MB)."""
+    for i in range(count):
+        flow = "A-->B\n" * 150_000
+        (folder / f"flow{i}.md").write_text(f"# Flow {i}\n\n```mermaid\ngraph TD\n{flow}```\n")
+
+
+@pytest.mark.parametrize("path", ["markdown", "showroom.yaml"])
+def test_submission_response_stays_within_the_byte_budget(client, repo, tmp_path, path):
+    """Six large diagrams no longer push the response over Vercel's 4.5 MB, on both paths."""
+    folder = repo if path == "markdown" else shutil.copytree(SAMPLE, tmp_path / "sample")
+    add_big_diagrams(folder)
+    client.app.state.harvester = lambda url: harvest_directory(
+        folder, REF, llm=FakeLLM(save(draft()))
+    )
+
+    response = client.post("/api/submissions", json={"github_url": REF.canonical_url})
+
+    assert response.status_code == 201
+    assert len(response.content) <= 3_100_000
+    body = response.json()
+    assert body["documents"][0]["kind"] == "readme"
+    assert 0 < len(body["diagrams"]) < 6
+
+
+def test_a_readme_too_large_for_the_budget_is_cut(client, tmp_path):
+    """Escaped control characters can make a 1 MB README larger than the whole budget."""
+    folder = shutil.copytree(SAMPLE, tmp_path / "sample")
+    (folder / "README.md").write_text("\x01" * 900_000)  # 6 bytes each as JSON
+    client.app.state.harvester = lambda url: harvest_directory(folder, REF)
+
+    response = client.post("/api/submissions", json={"github_url": REF.canonical_url})
+
+    assert len(response.content) <= 3_100_000
+    (readme,) = [doc for doc in response.json()["documents"] if doc["kind"] == "readme"]
+    assert readme["content"].endswith("[truncated]")

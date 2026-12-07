@@ -62,6 +62,9 @@ BUDGET_S = 100.0
 MAX_DOC_CHARS = 60_000
 """Text of all harvested docs together. It bounds the prompt and the stored documents, which go
 back in the submission response (Vercel: 4.5 MB)."""
+MAX_DATA_BYTES = 3_000_000
+"""JSON bytes of the manifest, documents and diagrams together: the submission response carries
+all three, and a Vercel function answers with at most 4.5 MB."""
 MAX_MANIFEST_BYTES = 64 * 1024
 """A larger showroom.yaml is not parsed: parsing costs time, and its text goes into the prompt."""
 MAX_NOTE_PROBLEMS = 10
@@ -270,10 +273,12 @@ def harvest_directory(
         except ManifestError as exc:
             manifest_problems = exc.problems
         else:  # a valid showroom.yaml: the team's own data, no model call
+            manifest = extracted.manifest.model_dump(mode="json")
+            documents, diagrams = _within_budget(manifest, extracted.documents, extracted.diagrams)
             return HarvestResult(
-                manifest=extracted.manifest.model_dump(mode="json"),
-                documents=extracted.documents,
-                diagrams=extracted.diagrams,
+                manifest=manifest,
+                documents=documents,
+                diagrams=diagrams,
                 # One asset per path: steps may show the same image.
                 assets=[
                     AssetFile.from_file(path, file) for path, file in dict(extracted.assets).items()
@@ -298,10 +303,11 @@ def harvest_directory(
         _finish, ref=ref, documents=documents, images=image_paths, authors=authors
     )
     manifest = asyncio.run(_ask(llm, prompt, finish, deadline or time.monotonic() + BUDGET_S))
+    documents, diagrams = _within_budget(manifest, documents, _collect_diagrams(repo_dir))
     return HarvestResult(
         manifest=manifest,
         documents=documents,
-        diagrams=_collect_diagrams(repo_dir),
+        diagrams=diagrams,
         assets=[AssetFile.from_file(path, file) for path, file in image_files.items()],
         commit_sha=sha,
     )
@@ -688,6 +694,52 @@ def _collect_diagrams(repo_dir: Path) -> list[Diagram]:
         text = path.read_text(encoding="utf-8", errors="replace")
         diagrams += extract_mermaid(text, path.relative_to(repo_dir).as_posix())
     return diagrams[:MAX_DIAGRAMS_TOTAL]
+
+
+def _within_budget(
+    manifest: dict, documents: list[Document], diagrams: list[Diagram]
+) -> tuple[list[Document], list[Diagram]]:
+    """The documents and diagrams that fit :data:`MAX_DATA_BYTES` of JSON with the manifest.
+
+    The first document (the README, if the repository has one) always stays; if it alone is too
+    large, for example with control characters (6 bytes each in JSON), its end is cut. The other
+    documents, then the diagrams, stay in their order while they fit; a smaller item after one
+    that does not fit can still stay.
+    """
+    left = MAX_DATA_BYTES - _json_bytes(manifest)
+    first = _cut(documents[0], left)
+    left -= _json_bytes(first.model_dump())
+    kept: list[Document | Diagram] = []
+    for item in [*documents[1:], *diagrams]:
+        size = _json_bytes(item.model_dump())
+        if size <= left:
+            kept.append(item)
+            left -= size
+    return (
+        [first, *(item for item in kept if isinstance(item, Document))],
+        [item for item in kept if isinstance(item, Diagram)],
+    )
+
+
+def _cut(document: Document, size: int) -> Document:
+    """``document``, with the end of its content cut if its JSON takes more than ``size`` bytes."""
+    if _json_bytes(document.model_dump()) <= size:
+        return document
+    content = document.content
+    low, high = 0, len(content)
+    while low < high:  # the longest start of the content that fits with the marker
+        middle = (low + high + 1) // 2
+        cut = {**document.model_dump(), "content": content[:middle] + TRUNCATED}
+        if _json_bytes(cut) <= size:
+            low = middle
+        else:
+            high = middle - 1
+    return document.model_copy(update={"content": content[:low] + TRUNCATED})
+
+
+def _json_bytes(value: object) -> int:
+    """Size of ``value`` in the API's JSON: compact UTF-8, as FastAPI answers."""
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
 def _read_manifest(repo_dir: Path) -> tuple[str | None, list[str]]:
