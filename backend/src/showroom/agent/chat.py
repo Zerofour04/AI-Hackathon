@@ -21,7 +21,9 @@ import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
-from ..chat import CatalogEntry, TextDelta
+from pydantic import TypeAdapter, ValidationError
+
+from ..chat import CatalogEntry, Command, TextDelta
 from ..config import REPO_ROOT
 from ..db import Connection
 from ..ingestion.extract import extract_from_directory
@@ -110,6 +112,7 @@ TOOLS = [
     },
 ]
 TOOL_NAMES = {tool["name"] for tool in TOOLS}
+_COMMAND = TypeAdapter(Command)  # the route's command models, with its limits
 
 
 class ToolError(Exception):
@@ -263,14 +266,17 @@ def _run_tool(
         if not isinstance(args, dict):
             raise ToolError("arguments must be a JSON object")
         check_tool_call(call.name, args, catalog, bundle)
-    except (ToolError, json.JSONDecodeError) as exc:
+        if call.name == "get_prototype_info":
+            return None, json.dumps(prototype_facts(bundle), ensure_ascii=False)
+        command = to_wire(call.name, args, bundle.manifest.id if bundle else None)
+        _COMMAND.validate_python(command)  # e.g. at most 50 highlight ids, or the route drops it
+    except (ToolError, json.JSONDecodeError, ValidationError) as exc:
         # Arguments and error texts can hold what the visitor typed: log neither.
         name = call.name if call.name in TOOL_NAMES else "unknown tool"
         log.warning("tool_call_rejected: %s", name)
-        return None, f"error: {exc}"
-    if call.name == "get_prototype_info":
-        return None, json.dumps(prototype_facts(bundle), ensure_ascii=False)
-    return to_wire(call.name, args, bundle.manifest.id if bundle else None), "ok"
+        reason = exc.errors()[0]["msg"] if isinstance(exc, ValidationError) else exc
+        return None, f"error: {reason}"
+    return command, "ok"
 
 
 # --- Prompt -----------------------------------------------------------------------------------

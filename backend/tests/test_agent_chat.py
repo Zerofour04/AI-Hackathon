@@ -213,6 +213,24 @@ def test_rejected_calls_log_no_arguments(caplog):
     ]
 
 
+def test_commands_keep_the_route_limits():
+    """A command that the route would drop (here 51 highlight ids) is an error for the model."""
+    catalog = [
+        CatalogEntry(id=f"p{i}", name=f"P{i}", one_liner="A project.", topic=None)
+        for i in range(51)
+    ]
+    ids = [entry.id for entry in catalog]
+    llm = FakeLLM(
+        [tool_call("highlight_projects", project_ids=ids)],
+        [tool_call("highlight_projects", project_ids=ids[:50])],
+        [],
+    )
+    items = collect(messages=ask("Show all"), catalog=catalog, llm=llm)
+    assert items == [{"type": "highlight", "ids": ids[:50]}]
+    error = llm.calls[1]["transcript"][-1]["output"]
+    assert error.startswith("error: ") and "at most 50" in error
+
+
 def test_prototype_info_reads_the_open_project():
     """get_prototype_info sends no UI command; the model gets the open project's facts."""
     llm = FakeLLM([tool_call("get_prototype_info")], ["It is a prototype."])
