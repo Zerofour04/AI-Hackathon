@@ -278,10 +278,10 @@ call drafts a captured-mode dataset from the README, FAQ and other Markdown docs
 characters in total), their Mermaid diagrams and up to 5 images that the docs show (png, jpg,
 webp, gif; max. 4 MB each; files inside the repository only). If the draft has problems, they go
 back to the model once. The draft holds only facts from the docs; limits that the docs do not
-name start with "Not documented yet". After the contacts and links that the docs name, it adds the
-top 5 GitHub contributors (no bots) with only what they published on GitHub (display name,
-profile, a LinkedIn account linked on the profile; never emails), for the team to check before
-it publishes. Settings:
+name start with "Not documented yet"; without an image in the docs, the steps show a bundled
+placeholder. Before the contacts and links that the docs name, it adds the top 5 GitHub
+contributors (no bots) with only what they published on GitHub (display name, profile, a LinkedIn
+account linked on the profile; never emails), for the team to check before it publishes. Settings:
 
 | Env var | Default | Description |
 |---|---|---|

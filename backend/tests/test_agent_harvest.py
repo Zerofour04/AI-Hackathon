@@ -273,7 +273,7 @@ def test_harvest_adds_the_github_authors_on_the_model_path(repo, monkeypatch):
 
     contact = {"name": "Bob", "role": "GitHub contributor (@bob)", "email": None}
     assert result.manifest["contacts"] == [contact]
-    assert result.manifest["links"][-1] == {
+    assert result.manifest["links"][1] == {
         "label": "Bob (GitHub)",
         "url": "https://github.com/bob",
     }
@@ -410,29 +410,81 @@ def test_few_requests_left_skips_the_author_profiles():
     assert len(requests) == 1
 
 
-def test_authors_come_after_the_teams_own_contacts_and_links(repo):
-    """The docs' contacts and links win; authors are added without repeats, emails or long names."""
+def test_links_and_contacts_keep_the_repo_and_authors_within_the_caps(repo):
+    """Repo link, then authors, then the model's entries, cut at the schema caps without repeats."""
     alice = Author(
         "alice", "Alice Example", "https://github.com/alice", "https://linkedin.com/in/al"
     )
     carol = Author("carol", "C" * 150, "https://github.com/carol")
+    members = [{"name": f"Member {i}", "role": None, "email": None} for i in range(10)]
     team_contact = {"name": "Alice Example", "role": "Design", "email": "alice@example.org"}
+    docs_links = [{"label": f"Doc {i}", "url": f"https://example.org/{i}"} for i in range(10)]
     team_link = {"label": "Alice on LinkedIn", "url": "https://linkedin.com/in/al/"}
-    llm = FakeLLM(save(draft(contacts=[team_contact], links=[team_link])))
+    arguments = draft(contacts=[team_contact, *members], links=[team_link, *docs_links])
 
-    result = harvest_directory(repo, REF, llm=llm, find_authors=lambda: [alice, carol])
+    result = harvest_directory(
+        repo, REF, llm=FakeLLM(save(arguments)), find_authors=lambda: [alice, carol]
+    )
 
     manifest = result.manifest
     assert manifest["contacts"] == [
-        {"name": "Alice Example", "role": "Design", "email": None},
+        {"name": "Alice Example", "role": "GitHub contributor (@alice)", "email": None},
         {"name": "C" * 100, "role": "GitHub contributor (@carol)", "email": None},
+        *members[:8],
     ]
     assert manifest["links"] == [
         {"label": "GitHub", "url": "https://github.com/acme/Receipt_Sorter"},
-        team_link,
+        {"label": "Alice Example (LinkedIn)", "url": "https://linkedin.com/in/al"},
         {"label": "C" * 91 + " (GitHub)", "url": "https://github.com/carol"},
+        *docs_links[:7],
     ]
     assert validate_draft(manifest, [asset.path for asset in result.assets]) == []
+
+
+def test_reused_step_image_gives_one_asset(tmp_path):
+    """A valid showroom.yaml may show one image in two steps; the asset comes back once."""
+    folder = shutil.copytree(SAMPLE, tmp_path / "meeting-notes")
+    manifest = folder / "showroom.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(text.replace("captures/02-summary.svg", "captures/01-upload.svg"))
+
+    result = harvest_directory(folder, REF, llm=FakeLLM())
+
+    paths = sorted(asset.path for asset in result.assets)
+    assert paths == ["captures/01-upload.svg", "captures/03-actions.svg"]
+
+
+def test_repo_without_images_gets_the_placeholder(tmp_path):
+    """Captured steps need an image: without one in the docs, every step shows the placeholder."""
+    (tmp_path / "README.md").write_text("# Receipt Sorter\n\nSorts receipts.\n")
+    steps = [
+        {
+            "id": name,
+            "title": name,
+            "explanation": "x",
+            "anchor": None,
+            "image": None,
+            "regions": [],
+        }
+        for name in ("upload", "sort", "review")
+    ]
+
+    result = harvest_directory(tmp_path, REF, llm=FakeLLM(save(draft(steps=steps))))
+
+    (asset,) = result.assets
+    assert asset.path == "placeholder.png"
+    assert asset.content.startswith(b"\x89PNG") and len(asset.content) <= 20_000
+    assert {step["image"] for step in result.manifest["steps"]} == {"placeholder.png"}
+    assert validate_draft(result.manifest, [asset.path]) == []  # the publish check
+
+
+def test_model_error_text_stays_out_of_the_log(repo, caplog):
+    """Provider errors may quote keys or input: the log gets the error class only."""
+    with pytest.raises(HarvestError):
+        harvest_directory(repo, REF, llm=FakeLLM(RuntimeError("key sk-secret leaked")))
+
+    assert "RuntimeError" in caplog.text
+    assert "sk-secret" not in caplog.text
 
 
 def mock_openai(monkeypatch, arguments: dict) -> list:

@@ -11,7 +11,7 @@ docs/PROJECT.md §8).
 4. One strict tool call on the shared OpenAI client (:mod:`showroom.agent.llm`) fills a
    captured-mode draft. The tool schema is derived from :class:`~showroom.manifest.schema.Manifest`.
 5. Code sets the fields that the model must not guess (id, demo, docs), removes emails, adds the
-   top GitHub contributors (:func:`github_authors`) after the contacts and links of the docs,
+   top GitHub contributors (:func:`github_authors`) before the contacts and links of the docs,
    and checks the draft with :func:`~showroom.submissions.validate_draft`. Open problems go
    back to the model once; the team fixes the rest in the editor.
 """
@@ -67,6 +67,8 @@ MIN_DOC_CHARS = 1_000
 MAX_IMAGES = 5
 MAX_STEPS = 5
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+PLACEHOLDER = Path(__file__).with_name("placeholder.png")
+"""Step image (640x360 PNG, "No screenshot yet") for repositories whose docs show no image."""
 SKIPPED_DOCS = {
     "agents",
     "changelog",
@@ -263,7 +265,10 @@ def harvest_directory(
             manifest=extracted.manifest.model_dump(mode="json"),
             documents=extracted.documents,
             diagrams=extracted.diagrams,
-            assets=[AssetFile.from_file(path, file) for path, file in extracted.assets],
+            # One asset per path: steps may show the same image.
+            assets=[
+                AssetFile.from_file(path, file) for path, file in dict(extracted.assets).items()
+            ],
             commit_sha=sha,
         )
 
@@ -274,7 +279,10 @@ def harvest_directory(
             "Add a README.md (or a showroom.yaml) and submit it again."
         )
     images = _collect_images(repo_dir, documents)
-    image_paths = [image.path for image in images]
+    # Captured steps need an image to publish: without one in the docs, steps show the placeholder.
+    image_files = {image.path: repo_dir / image.path for image in images}
+    image_files = image_files or {PLACEHOLDER.name: PLACEHOLDER}
+    image_paths = list(image_files)
     authors = find_authors() if find_authors else []
     prompt = _prompt(ref, documents, images, _manifest_note(repo_dir, manifest_problems))
     finish = functools.partial(
@@ -285,7 +293,7 @@ def harvest_directory(
         manifest=manifest,
         documents=documents,
         diagrams=_collect_diagrams(repo_dir),
-        assets=[AssetFile.from_file(path, repo_dir / path) for path in image_paths],
+        assets=[AssetFile.from_file(path, file) for path, file in image_files.items()],
         commit_sha=sha,
     )
 
@@ -386,7 +394,12 @@ async def _rounds(llm: LLMClient, prompt: str, finish: Finish, deadline: float) 
                     if isinstance(item, ToolCall)
                 ]
         except (OpenAIError, RuntimeError, TimeoutError) as exc:
-            log.warning("Harvest model call failed", exc_info=True)
+            # Only the class and status: provider messages may quote keys or input.
+            log.warning(
+                "Harvest model call failed: %s %s",
+                type(exc).__name__,
+                getattr(exc, "status_code", ""),
+            )
             if best is not None:
                 break
             raise _model_error(exc) from exc
@@ -475,9 +488,11 @@ def _complete_draft(
 
 
 def _contacts(found: list[dict], authors: list[Author]) -> list[dict]:
-    """The contacts that the docs name, then the GitHub authors; no emails, no repeated names."""
-    contacts = [{**contact, "email": None} for contact in found]
-    contacts += [
+    """The GitHub authors, then the contacts that the docs name; no emails, no repeated names.
+
+    This order is the priority when the schema's cap cuts the list.
+    """
+    contacts = [
         {
             "name": author.name[: _max_length(Contact, "name")],
             "role": f"GitHub contributor (@{author.login})",
@@ -485,21 +500,24 @@ def _contacts(found: list[dict], authors: list[Author]) -> list[dict]:
         }
         for author in authors
     ]
+    contacts += [{**contact, "email": None} for contact in found]
     limit = _max_length(Manifest, "contacts")
     return _unique(contacts, lambda contact: contact["name"].strip().casefold(), limit)
 
 
 def _links(found: list[dict], ref: RepoRef, authors: list[Author]) -> list[dict]:
-    """The repository, the links of the docs, then one link per GitHub author; no repeated URLs.
+    """The repository, one link per GitHub author, then the links of the docs; no repeated URLs.
 
-    An author's link is the LinkedIn account if the profile names one, else the profile itself.
+    This order is the priority when the schema's cap cuts the list. An author's link is the
+    LinkedIn account if the profile names one, else the profile itself.
     """
-    links = [{"label": "GitHub", "url": ref.canonical_url}, *found]
+    links = [{"label": "GitHub", "url": ref.canonical_url}]
     for author in authors:
         site, url = ("LinkedIn", author.linkedin) if author.linkedin else ("GitHub", author.profile)
         suffix = f" ({site})"
         name = author.name[: _max_length(Link, "label") - len(suffix)]
         links.append({"label": name + suffix, "url": url})
+    links += found
     limit = _max_length(Manifest, "links")
     return _unique(links, lambda link: link["url"].rstrip("/").casefold(), limit)
 
@@ -733,7 +751,11 @@ def github_authors(ref: RepoRef, http: httpx.Client | None = None) -> list[Autho
             accounts = _SOCIAL_ACCOUNTS.validate_json(response.content)
             authors[index] = replace(author, linkedin=_linkedin(accounts))
     except (httpx.HTTPError, ValueError, TimeoutError) as exc:
-        log.info("Harvest: the author lookup stopped (%s); %d authors kept", exc, len(authors))
+        log.info(
+            "Harvest: the author lookup stopped (%s); %d authors kept",
+            type(exc).__name__,
+            len(authors),
+        )
     finally:
         if http is None:
             client.close()
