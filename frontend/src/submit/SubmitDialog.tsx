@@ -13,6 +13,7 @@ import type { Command } from '../actions/commands'
 import type { Project } from '../data/types'
 import { checkDuplicate, parseGithubUrl, type KnownRepo, type RepoRef } from './githubUrl'
 import { privateLink, type PrivateSubmission } from './privateLink'
+import { SubmitError, detailOf, loadSubmission, type SubmissionView } from './submissionApi'
 
 interface Props {
   projects: Project[]
@@ -27,16 +28,8 @@ interface Props {
 
 type Phase = { step: 'edit'; error?: string } | { step: 'sending' } | { step: 'done'; ref: RepoRef; published: boolean; link: string }
 
-/** An error message from the backend that can be shown as it is. */
-class SubmitError extends Error {}
-
 /** The fields of the created submission that the dialog needs. */
 const SubmissionSchema = z.object({ id: z.string(), status: z.string(), error: z.string().nullable(), edit_token: z.string() })
-
-/** What the dialog shows of a submission reopened from its private link. */
-const SubmissionViewSchema = z.object({ github_url: z.string(), status: z.string(), problems: z.array(z.string()) })
-
-type SubmissionView = z.infer<typeof SubmissionViewSchema>
 
 /**
  * Creates the submission; the backend harvests the repository before it answers.
@@ -58,25 +51,6 @@ async function submitRepository(ref: RepoRef): Promise<{ published: boolean; lin
     published: submission.status === 'published',
     link: privateLink({ id: submission.id, token: submission.edit_token }),
   }
-}
-
-/** FastAPI puts the message in `detail`: a text, or a list of validation errors. */
-function detailOf(body: unknown): string | null {
-  const detail = (body as { detail?: unknown } | null)?.detail
-  if (typeof detail === 'string') return detail
-  const first: unknown = Array.isArray(detail) ? detail[0] : null
-  const message = (first as { msg?: unknown } | null)?.msg
-  return typeof message === 'string' ? message : null
-}
-
-/** Loads a submission with its edit token: GET /api/submissions/{id} with the X-Edit-Token header. */
-async function loadSubmission({ id, token }: PrivateSubmission): Promise<SubmissionView> {
-  const res = await fetch(`/api/submissions/${encodeURIComponent(id)}`, { headers: { 'X-Edit-Token': token } })
-  const body: unknown = await res.json().catch(() => null)
-  // The backend answers 404 for an unknown id and for a wrong token alike.
-  if (res.status === 404) throw new SubmitError('This private link is not valid.')
-  if (!res.ok) throw new SubmitError(detailOf(body) ?? `The server answered with HTTP ${res.status}.`)
-  return SubmissionViewSchema.parse(body)
 }
 
 export function SubmitDialog({ projects, submitted, onSubmitted, run, reopen, onClose }: Props) {
