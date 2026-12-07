@@ -104,6 +104,8 @@ TRUNCATED = "\n\n[truncated]"
 TOOL = "save_draft"
 CODE_FIELDS = ("schema_version", "id", "status", "demo", "anchors", "docs", "preview")
 """Manifest fields that code sets; the model's schema leaves them out."""
+UNKNOWN = "Not documented yet"
+"""Value of a required text or list that the docs do not give, as the INSTRUCTIONS say."""
 NOT_DOCUMENTED = "Not documented yet: the docs do not name the prototype's limits."
 GITHUB_API = "https://api.github.com"
 MAX_AUTHORS = 5
@@ -121,7 +123,7 @@ Call {TOOL} once with the complete draft. Rules:
   "Not documented yet".
 - Write for visitors who are not developers: short, plain English.
 - name: the prototype's name. one_liner: one sentence. problem: the problem that it solves.
-  audience: who it is for.
+  audience: who it is for; if the docs do not say, one item "Not documented yet".
 - team.name: the team or the authors that the docs name, else the repository owner.
   team.contact: null. contacts: the team members that the docs name, with their role.
   Never copy email addresses: every email is null.
@@ -537,6 +539,7 @@ def _complete_draft(
         "anchors": [],
         "contacts": _contacts(draft.get("contacts") or [], authors),
         "steps": _steps(draft.get("steps") or [], images),
+        "audience": [text for text in draft.get("audience") or [] if text.strip()] or [UNKNOWN],
         "limits": [text for text in draft.get("limits") or [] if text.strip()] or [NOT_DOCUMENTED],
         "links": _links(draft.get("links") or [], ref, authors),
         "docs": _docs(documents),

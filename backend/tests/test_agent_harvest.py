@@ -855,3 +855,14 @@ def test_preview_is_skipped_when_time_is_short(repo):
     result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())), deadline=deadline)
 
     assert not result.manifest.get("preview")
+
+
+def test_draft_without_an_audience_says_not_documented_yet(repo):
+    """The schema needs one audience item: an empty audience becomes "Not documented yet"."""
+    llm = FakeLLM(save(draft(audience=[])), save(draft(audience=[])))
+
+    result = harvest_directory(repo, REF, llm=llm)
+
+    assert result.manifest["audience"] == ["Not documented yet"]
+    assert validate_draft(result.manifest, [asset.path for asset in result.assets]) == []
+    assert len(llm.calls) == 1  # no repair call for it
