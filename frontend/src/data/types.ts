@@ -33,4 +33,6 @@ export interface Project {
   sourceUrl: string | null
   /** 'api': from the backend; 'dummy': local sample data, no backend calls. */
   origin: 'api' | 'dummy'
+  /** Extraction time of backend data: in asset URLs, so a changed file is not served from cache. */
+  version?: string
 }

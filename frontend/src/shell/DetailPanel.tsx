@@ -15,7 +15,7 @@ interface Props {
 export function DetailPanel({ project, color, run }: Props) {
   const { manifest: m, meta, diagrams } = project
   // Only backend projects have assets; without a preview GIF the panel shows the project's planet.
-  const preview = project.origin === 'api' && m.preview ? assetUrl(m.id, m.preview) : null
+  const preview = project.origin === 'api' && m.preview ? assetUrl(m.id, m.preview, project.version) : null
   return (
     <aside
       key={m.id}

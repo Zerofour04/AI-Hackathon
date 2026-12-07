@@ -68,6 +68,7 @@ export function apiProject(
     // The manifest's topic wins: the agent filters by it, and the guard checks it.
     meta: { ...meta, topic: manifest.topic || meta.topic, links: { ...meta.links, repo } },
     origin: 'api',
+    version: summary.source.extracted_at,
   }
 }
 
@@ -127,5 +128,5 @@ export function useProjects(): ProjectData {
 export function stepImageUrl(project: Project, step: Step, index: number, accent: string): string | null {
   if (!step.image) return null
   if (project.origin === 'dummy') return placeholderScreen(step.title, index + 1, accent)
-  return assetUrl(project.manifest.id, step.image)
+  return assetUrl(project.manifest.id, step.image, project.version)
 }
