@@ -199,7 +199,7 @@ def _ai_frames(
     """Ask the image model for an animated GIF, else for a still that is then animated.
 
     :returns: RGBA frames of :data:`SIZE` px, at most :data:`FRAMES`.
-    :raises _Rejected: If the image is larger than :data:`_MAX_AI_PIXELS`.
+    :raises _Rejected: If the image or one of its frames is larger than :data:`_MAX_AI_PIXELS`.
     """
     model = os.environ.get("OPENAI_IMAGE_MODEL") or DEFAULT_IMAGE_MODEL
     prompt = _prompt(name, one_liner, topic, accent)
@@ -219,15 +219,26 @@ def _ai_frames(
             raise
         logger.warning("Animated image request rejected (%s), asking for a still", _describe(exc))
         raw = _generate(client, model, prompt, output_format="png", size=_STILL_SIZE)
-    image = Image.open(io.BytesIO(raw))  # reads the header only
-    if image.width * image.height > _MAX_AI_PIXELS:
-        raise _Rejected(f"the image has {image.width} x {image.height} px")
+    image = _check_pixels(Image.open(io.BytesIO(raw)))  # reads the header only
     if getattr(image, "is_animated", False):
+        # Seeking a frame can grow the canvas, so each frame is checked before it is decoded.
         return [
-            _round(frame.convert("RGB").resize((SIZE, SIZE), Image.Resampling.LANCZOS))
+            _round(
+                _check_pixels(frame).convert("RGB").resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+            )
             for frame in islice(ImageSequence.Iterator(image), _GIF_FRAMES)
         ]
     return _zoom_frames(image.convert("RGB"))
+
+
+def _check_pixels(image: Image.Image) -> Image.Image:
+    """Return ``image`` if its canvas has at most :data:`_MAX_AI_PIXELS`.
+
+    :raises _Rejected: If it has more.
+    """
+    if image.width * image.height > _MAX_AI_PIXELS:
+        raise _Rejected(f"the image has {image.width} x {image.height} px")
+    return image
 
 
 def _generate(client: Any, model: str, prompt: str, **options: Any) -> bytes:

@@ -3,6 +3,7 @@
 import base64
 import io
 import random
+import struct
 from types import SimpleNamespace
 
 import pytest
@@ -96,6 +97,31 @@ def noise_image(side: int, frames: int = 1) -> bytes:
     else:
         images[0].save(buffer, "PNG")
     return buffer.getvalue()
+
+
+def growing_gif(small: int, large: int) -> bytes:
+    """GIF with a small x small px screen whose second frame is large x large px.
+
+    Pillow grows the canvas only when it seeks to the second frame. Each pixel is written as a
+    clear code plus a literal, so the LZW codes stay 3 bits wide.
+
+    :param small: Side of the screen and of the first frame (black).
+    :param large: Side of the second frame (white).
+    :returns: The GIF bytes.
+    """
+
+    def frame(side: int, color: int) -> bytes:
+        codes = [4, color] * (side * side) + [5]  # 4: clear, 5: end of information
+        bits = sum(code << (3 * i) for i, code in enumerate(codes))
+        data = bits.to_bytes((3 * len(codes) + 7) // 8, "little")
+        blocks = b"".join(
+            bytes([len(data[i : i + 255])]) + data[i : i + 255] for i in range(0, len(data), 255)
+        )
+        descriptor = b"\x2c" + struct.pack("<4HB", 0, 0, side, side, 0)
+        return descriptor + b"\x02" + blocks + b"\x00"  # LZW minimum code size 2
+
+    screen = struct.pack("<2H3B", small, small, 0x80, 0, 0) + bytes([0, 0, 0, 255, 255, 255])
+    return b"GIF89a" + screen + frame(small, 0) + frame(large, 1) + b"\x3b"
 
 
 def assert_valid(preview: Preview) -> Image.Image:
@@ -203,6 +229,15 @@ def test_static_ai_image_falls_back():
     preview = make_preview("invoice-ai", "Invoice AI", "Extracts line items.", image_client=client)
     assert preview.source == "procedural"
     assert_valid(preview)
+
+
+def test_ai_gif_frame_that_grows_the_canvas_falls_back(monkeypatch, caplog):
+    """A later frame over the pixel cap is rejected before it is decoded."""
+    monkeypatch.setattr(preview_module, "_MAX_AI_PIXELS", 1000)
+    client = fake_client(growing_gif(16, 64))
+    preview = make_preview("invoice-ai", "Invoice AI", "Extracts line items.", image_client=client)
+    assert preview.source == "procedural"
+    assert "64 x 64 px" in caplog.text
 
 
 def test_ambient_key_needs_an_opt_in(monkeypatch):
