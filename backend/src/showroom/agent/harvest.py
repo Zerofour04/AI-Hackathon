@@ -5,7 +5,8 @@ docs/PROJECT.md §8).
 
 1. Fetch the repository anonymously, like ``basic_harvest``: never with ``GITHUB_TOKEN``, and no
    repository code runs.
-2. A valid ``showroom.yaml`` wins: its data is returned without a model call.
+2. A valid ``showroom.yaml`` wins: its data is returned without a model call. It is parsed only
+   if it has at most 64 KB of UTF-8 text without YAML aliases.
 3. Else collect the README, FAQ and other Markdown docs (within a text budget), their Mermaid
    diagrams and up to 5 images that the docs show.
 4. One strict tool call on the shared OpenAI client (:mod:`showroom.agent.llm`) fills a
@@ -31,6 +32,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import httpx
+import yaml
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, TypeAdapter
 
@@ -60,6 +62,14 @@ BUDGET_S = 100.0
 MAX_DOC_CHARS = 60_000
 """Text of all harvested docs together. It bounds the prompt and the stored documents, which go
 back in the submission response (Vercel: 4.5 MB)."""
+MAX_DATA_BYTES = 3_000_000
+"""JSON bytes of the manifest, documents and diagrams together: the submission response carries
+all three, and a Vercel function answers with at most 4.5 MB."""
+MAX_MANIFEST_BYTES = 64 * 1024
+"""A larger showroom.yaml is not parsed: parsing costs time, and its text goes into the prompt."""
+MAX_NOTE_PROBLEMS = 10
+MAX_NOTE_CHARS = 2_000
+"""Bounds of the problem list of an unusable showroom.yaml in the prompt."""
 MAX_DOC_SHARE = 30_000
 """Text of one doc, so that a long README leaves room for the FAQ."""
 MIN_DOC_CHARS = 1_000
@@ -256,21 +266,25 @@ def harvest_directory(
         model fills the draft. Default: no authors.
     :raises HarvestError: If the folder has no docs, or the model is unavailable or gives no draft.
     """
-    try:
-        extracted = extract_from_directory(repo_dir)
-    except ManifestError as exc:
-        manifest_problems = exc.problems
-    else:  # a valid showroom.yaml: the team's own data, no model call
-        return HarvestResult(
-            manifest=extracted.manifest.model_dump(mode="json"),
-            documents=extracted.documents,
-            diagrams=extracted.diagrams,
-            # One asset per path: steps may show the same image.
-            assets=[
-                AssetFile.from_file(path, file) for path, file in dict(extracted.assets).items()
-            ],
-            commit_sha=sha,
-        )
+    manifest_text, manifest_problems = _read_manifest(repo_dir)
+    if manifest_text is not None and not manifest_problems:
+        try:
+            extracted = extract_from_directory(repo_dir)
+        except ManifestError as exc:
+            manifest_problems = exc.problems
+        else:  # a valid showroom.yaml: the team's own data, no model call
+            manifest = extracted.manifest.model_dump(mode="json")
+            documents, diagrams = _within_budget(manifest, extracted.documents, extracted.diagrams)
+            return HarvestResult(
+                manifest=manifest,
+                documents=documents,
+                diagrams=diagrams,
+                # One asset per path: steps may show the same image.
+                assets=[
+                    AssetFile.from_file(path, file) for path, file in dict(extracted.assets).items()
+                ],
+                commit_sha=sha,
+            )
 
     documents = _collect_documents(repo_dir)
     if not documents:
@@ -284,15 +298,16 @@ def harvest_directory(
     image_files = image_files or {PLACEHOLDER.name: PLACEHOLDER}
     image_paths = list(image_files)
     authors = find_authors() if find_authors else []
-    prompt = _prompt(ref, documents, images, _manifest_note(repo_dir, manifest_problems))
+    prompt = _prompt(ref, documents, images, _manifest_note(manifest_text, manifest_problems))
     finish = functools.partial(
         _finish, ref=ref, documents=documents, images=image_paths, authors=authors
     )
     manifest = asyncio.run(_ask(llm, prompt, finish, deadline or time.monotonic() + BUDGET_S))
+    documents, diagrams = _within_budget(manifest, documents, _collect_diagrams(repo_dir))
     return HarvestResult(
         manifest=manifest,
         documents=documents,
-        diagrams=_collect_diagrams(repo_dir),
+        diagrams=diagrams,
         assets=[AssetFile.from_file(path, file) for path, file in image_files.items()],
         commit_sha=sha,
     )
@@ -648,8 +663,9 @@ def _image_references(markdown: str) -> list[tuple[str, str]]:
 def _local_image(repo_dir: Path, doc_path: str, src: str) -> str | None:
     """The path of an image in ``repo_dir`` that a doc refers to as ``src``.
 
-    None for URLs, other file types, symlinks, files over 4 MB and paths outside the folder.
-    A leading ``/`` means the folder root, as on GitHub for a single-prototype repo.
+    None for URLs, other file types, symlinks, files over 4 MB, paths outside the folder and
+    links that the file system rejects (a null byte, a name that is too long). A leading ``/``
+    means the folder root, as on GitHub for a single-prototype repo.
     """
     src = unquote(src.split("#")[0].split("?")[0])
     if _URL.match(src) or not src.lower().endswith(IMAGE_SUFFIXES):
@@ -657,10 +673,15 @@ def _local_image(repo_dir: Path, doc_path: str, src: str) -> str | None:
     root = repo_dir.resolve()
     base = root if src.startswith("/") else (root / doc_path).parent
     candidate = base / src.lstrip("/")
-    if candidate.is_symlink():
-        return None
-    path = candidate.resolve()
-    if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size > MAX_ASSET_BYTES:
+    try:
+        if candidate.is_symlink():
+            return None
+        path = candidate.resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            return None
+        if path.stat().st_size > MAX_ASSET_BYTES:
+            return None
+    except (OSError, ValueError):
         return None
     relative = path.relative_to(root).as_posix()
     return None if "\\" in relative else relative
@@ -675,17 +696,102 @@ def _collect_diagrams(repo_dir: Path) -> list[Diagram]:
     return diagrams[:MAX_DIAGRAMS_TOTAL]
 
 
-def _manifest_note(repo_dir: Path, problems: list[str]) -> str:
-    """The team's invalid ``showroom.yaml`` with its problems, or "" if the repo has none."""
+def _within_budget(
+    manifest: dict, documents: list[Document], diagrams: list[Diagram]
+) -> tuple[list[Document], list[Diagram]]:
+    """The documents and diagrams that fit :data:`MAX_DATA_BYTES` of JSON with the manifest.
+
+    The first document (the README, if the repository has one) always stays; if it alone is too
+    large, for example with control characters (6 bytes each in JSON), its end is cut. The other
+    documents, then the diagrams, stay in their order while they fit; a smaller item after one
+    that does not fit can still stay.
+    """
+    left = MAX_DATA_BYTES - _json_bytes(manifest)
+    first = _cut(documents[0], left)
+    left -= _json_bytes(first.model_dump())
+    kept: list[Document | Diagram] = []
+    for item in [*documents[1:], *diagrams]:
+        size = _json_bytes(item.model_dump())
+        if size <= left:
+            kept.append(item)
+            left -= size
+    return (
+        [first, *(item for item in kept if isinstance(item, Document))],
+        [item for item in kept if isinstance(item, Diagram)],
+    )
+
+
+def _cut(document: Document, size: int) -> Document:
+    """``document``, with the end of its content cut if its JSON takes more than ``size`` bytes."""
+    if _json_bytes(document.model_dump()) <= size:
+        return document
+    content = document.content
+    low, high = 0, len(content)
+    while low < high:  # the longest start of the content that fits with the marker
+        middle = (low + high + 1) // 2
+        cut = {**document.model_dump(), "content": content[:middle] + TRUNCATED}
+        if _json_bytes(cut) <= size:
+            low = middle
+        else:
+            high = middle - 1
+    return document.model_copy(update={"content": content[:low] + TRUNCATED})
+
+
+def _json_bytes(value: object) -> int:
+    """Size of ``value`` in the API's JSON: compact UTF-8, as FastAPI answers."""
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def _read_manifest(repo_dir: Path) -> tuple[str | None, list[str]]:
+    """The text of the team's ``showroom.yaml``, and the reasons not to parse it ([] if none).
+
+    These checks run before :func:`extract_from_directory` parses the file: a large file costs
+    time and prompt budget, the loader stops at a file that is not UTF-8, and YAML aliases can
+    expand a small file into a huge manifest.
+
+    :returns: ``(None, [])`` if the repository has no ``showroom.yaml``.
+    """
     try:
         path = find_manifest(repo_dir)
     except ManifestError:
+        return None, []
+    if path.stat().st_size > MAX_MANIFEST_BYTES:
+        return None, [
+            f"{path.name} is larger than {MAX_MANIFEST_BYTES // 1024} KB, so it was not read"
+        ]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None, [f"{path.name} is not UTF-8 text"]
+    if _has_aliases(text):
+        return text, [f"{path.name} uses YAML aliases (*name); write the values out instead"]
+    return text, []
+
+
+def _has_aliases(text: str) -> bool:
+    """True if the YAML refers to an anchor; a syntax error is left to the loader to report."""
+    try:
+        events = yaml.parse(text, Loader=yaml.SafeLoader)
+        return any(isinstance(event, yaml.AliasEvent) for event in events)
+    except yaml.YAMLError:
+        return False
+
+
+def _manifest_note(text: str | None, problems: list[str]) -> str:
+    """Why the team's ``showroom.yaml`` was not used, and its text if it was read.
+
+    At most :data:`MAX_NOTE_PROBLEMS` problems and :data:`MAX_NOTE_CHARS` characters of them, so
+    that a file with thousands of errors cannot fill the prompt. "" if there is no file.
+    """
+    if not problems:
         return ""
-    text = path.read_text(encoding="utf-8", errors="replace")[:MAX_DOC_SHARE]
-    return (
-        f"The team's showroom.yaml is invalid ({'; '.join(problems)}). "
-        f"Reuse its correct facts:\n{text}"
-    )
+    lines = [f"- {problem[:200]}" for problem in problems[:MAX_NOTE_PROBLEMS]]
+    if len(problems) > MAX_NOTE_PROBLEMS:
+        lines.append(f"- and {len(problems) - MAX_NOTE_PROBLEMS} more problems")
+    note = "The team's showroom.yaml cannot be used:\n" + "\n".join(lines)[:MAX_NOTE_CHARS]
+    if text:
+        note += f"\nReuse its correct facts:\n{text[:MAX_DOC_SHARE]}"
+    return note
 
 
 def _prompt(

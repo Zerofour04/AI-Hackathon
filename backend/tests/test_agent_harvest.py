@@ -530,3 +530,116 @@ def _nodes(node: dict):
     for child in [node.get("items"), *node.get("anyOf", [])]:
         if child:
             yield from _nodes(child)
+
+
+def test_image_links_that_the_file_system_rejects_are_skipped(repo):
+    """A null byte or an overlong name in an image link does not stop the harvest."""
+    readme = repo / "README.md"
+    bad_links = "![Null](docs/a%00b.png) ![Long](" + "x" * 300 + ".png)"
+    readme.write_text(readme.read_text() + bad_links + "\n")
+
+    result = harvest_directory(repo, REF, llm=FakeLLM(save(draft())))
+
+    assert sorted(asset.path for asset in result.assets) == ["docs/review.jpg", "docs/upload.png"]
+
+
+def prompt_of(llm: FakeLLM) -> str:
+    """The user message of the first model call."""
+    return llm.calls[0]["transcript"][1]["content"]
+
+
+def test_large_showroom_yaml_is_not_parsed(repo, monkeypatch):
+    """A showroom.yaml over 64 KB is not handed to the loader; the Markdown path runs."""
+    (repo / "showroom.yaml").write_text("# padding\n" * 7_000)  # 70 KB of comments
+    parsed = []
+    extract = harvest_module.extract_from_directory
+    monkeypatch.setattr(
+        harvest_module,
+        "extract_from_directory",
+        lambda folder: parsed.append(folder) or extract(folder),
+    )
+    llm = FakeLLM(save(draft()))
+
+    harvest_directory(repo, REF, llm=llm)
+
+    assert parsed == []
+    assert "larger than 64 KB" in prompt_of(llm)
+
+
+def test_invalid_showroom_yaml_gives_a_short_note(repo):
+    """Thousands of validation errors become at most 10 lines in the prompt."""
+    (repo / "showroom.yaml").write_text("".join(f"key{i}: 1\n" for i in range(2_000)))
+    llm = FakeLLM(save(draft()))
+
+    harvest_directory(repo, REF, llm=llm)
+
+    prompt = prompt_of(llm)
+    assert "key9: Extra inputs are not permitted" not in prompt
+    assert "key1999: Extra inputs are not permitted" not in prompt
+    assert "more problems" in prompt
+
+
+def test_showroom_yaml_that_is_not_utf8_goes_to_the_markdown_path(repo):
+    """A showroom.yaml in another encoding does not stop the harvest."""
+    (repo / "showroom.yaml").write_bytes(b"name: Caf\xe9\n")
+    llm = FakeLLM(save(draft()))
+
+    harvest_directory(repo, REF, llm=llm)
+
+    assert "not UTF-8 text" in prompt_of(llm)
+
+
+def test_showroom_yaml_with_aliases_is_not_expanded(repo):
+    """YAML aliases can grow a small file into a huge manifest, so it is not parsed."""
+    (repo / "showroom.yaml").write_text(
+        "id: receipt-sorter\nname: Receipt Sorter\n"
+        "one_liner: &pitch Sorts receipts into folders.\nproblem: *pitch\n"
+        "audience: [Accountants]\nteam: {name: Acme}\ndemo: {mode: captured}\nsteps:\n"
+        "  - {id: upload, title: Upload, explanation: Upload it., image: docs/upload.png}\n"
+        "  - {id: review, title: Review, explanation: Review it., image: docs/review.jpg}\n"
+        "  - {id: sort, title: Sort, explanation: Sort it., image: docs/upload.png}\n"
+        "limits: [No handwriting yet.]\n"
+    )
+    llm = FakeLLM(save(draft()))
+
+    harvest_directory(repo, REF, llm=llm)
+
+    assert "aliases" in prompt_of(llm)
+
+
+def add_big_diagrams(folder: Path, count: int = 6) -> None:
+    """Markdown files with one Mermaid diagram of about 900 KB each (the file limit is 1 MB)."""
+    for i in range(count):
+        flow = "A-->B\n" * 150_000
+        (folder / f"flow{i}.md").write_text(f"# Flow {i}\n\n```mermaid\ngraph TD\n{flow}```\n")
+
+
+@pytest.mark.parametrize("path", ["markdown", "showroom.yaml"])
+def test_submission_response_stays_within_the_byte_budget(client, repo, tmp_path, path):
+    """Six large diagrams no longer push the response over Vercel's 4.5 MB, on both paths."""
+    folder = repo if path == "markdown" else shutil.copytree(SAMPLE, tmp_path / "sample")
+    add_big_diagrams(folder)
+    client.app.state.harvester = lambda url: harvest_directory(
+        folder, REF, llm=FakeLLM(save(draft()))
+    )
+
+    response = client.post("/api/submissions", json={"github_url": REF.canonical_url})
+
+    assert response.status_code == 201
+    assert len(response.content) <= 3_100_000
+    body = response.json()
+    assert body["documents"][0]["kind"] == "readme"
+    assert 0 < len(body["diagrams"]) < 6
+
+
+def test_a_readme_too_large_for_the_budget_is_cut(client, tmp_path):
+    """Escaped control characters can make a 1 MB README larger than the whole budget."""
+    folder = shutil.copytree(SAMPLE, tmp_path / "sample")
+    (folder / "README.md").write_text("\x01" * 900_000)  # 6 bytes each as JSON
+    client.app.state.harvester = lambda url: harvest_directory(folder, REF)
+
+    response = client.post("/api/submissions", json={"github_url": REF.canonical_url})
+
+    assert len(response.content) <= 3_100_000
+    (readme,) = [doc for doc in response.json()["documents"] if doc["kind"] == "readme"]
+    assert readme["content"].endswith("[truncated]")
