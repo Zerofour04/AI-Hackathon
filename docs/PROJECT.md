@@ -177,7 +177,7 @@ steps:
 |---|---|---|
 | `filter_topic(topic \| null)` | Zoom the space view to one topic; `null` shows all (`filter`) | topic exists in the catalog |
 | `open_project(project_id)` | Zoom to a prototype and open its detail panel (`openDetail`) | id exists in the catalog |
-| `recommend_prototypes(prototype_ids)` | Light up the prototypes that fit the visitor's question; an empty list ends the highlight (`highlight`) | every id exists in the catalog |
+| `highlight_projects(project_ids)` | Light up matching prototypes; an empty list ends the highlight (`highlight`) | every id exists in the catalog |
 | `start_tour(project_id, step_id?)` | Start the guided tour, optionally at a step (`startTour`) | id in the catalog; `step_id` only for the open prototype and in its manifest |
 | `show_step(step_id)` | Go to a demo step (live: highlight its anchor; captured: show its image + regions) (`showStep`) | a prototype is open; `step_id` must exist in its manifest |
 | `highlight_anchor(anchor_id)` | Highlight a specific element outside the step flow ("Where do I see the costs?") (`highlightAnchor`) | a prototype is open in live mode; `anchor_id` must exist in its manifest |
@@ -185,6 +185,7 @@ steps:
 | `close_detail()`, `end_tour()`, `close_diagram()` | Close the detail panel, end the tour, close the diagram (`closeDetail`, `endTour`, `closeDiagram`) | none |
 | `get_prototype_info()` | Structured manifest data (limits, team, status, steps, anchors) | read-only; a prototype is open |
 | `request_handover(summary)` *(stretch)* | Visitor wants a call with the team | requires visitor confirmation in the UI |
+| `recommend_prototypes(need)` *(stretch)* | Concierge across all prototypes | read-only |
 
 The tools map to the frontend's commands (`showStep`, `highlightAnchor`, and for the space view
 `filter`, `highlight`, `openDetail`, `startTour`, …; see §8 Chat). The backend streams them as

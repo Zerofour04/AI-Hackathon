@@ -67,10 +67,10 @@ TOOLS = [
         "parameters": _params(project_id=_ID),
     },
     {
-        "name": "recommend_prototypes",
-        "description": "Light up the projects that fit the visitor's question and dim all "
-        "others. An empty list ends the highlight.",
-        "parameters": _params(prototype_ids={"type": "array", "items": _ID}),
+        "name": "highlight_projects",
+        "description": "Light up these projects and dim all others. An empty list ends the "
+        "highlight.",
+        "parameters": _params(project_ids={"type": "array", "items": _ID}),
     },
     {
         "name": "start_tour",
@@ -131,8 +131,8 @@ def to_wire(tool: str, args: dict, open_project: str | None = None) -> dict:
             return {"type": "filter", "topic": args.get("topic")}
         case "open_project":
             return {"type": "openDetail", "id": args["project_id"]}
-        case "recommend_prototypes":
-            return {"type": "highlight", "ids": args["prototype_ids"]}
+        case "highlight_projects":
+            return {"type": "highlight", "ids": args["project_ids"]}
         case "start_tour":
             command = {"type": "startTour", "id": args["project_id"]}
             if args.get("step_id"):
@@ -180,10 +180,10 @@ def check_tool_call(
                 _known(args["topic"], {entry.topic for entry in catalog if entry.topic}, "topic")
         case "open_project":
             _known(args.get("project_id"), projects, "project id")
-        case "recommend_prototypes":
-            if not isinstance(args.get("prototype_ids"), list):
-                raise ToolError("prototype_ids must be a list of project ids")
-            for project_id in args["prototype_ids"]:
+        case "highlight_projects":
+            if not isinstance(args.get("project_ids"), list):
+                raise ToolError("project_ids must be a list of project ids")
+            for project_id in args["project_ids"]:
                 _known(project_id, projects, "project id")
         case "start_tour":
             project_id = _known(args.get("project_id"), projects, "project id")
