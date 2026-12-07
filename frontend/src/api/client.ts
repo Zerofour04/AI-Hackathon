@@ -33,8 +33,15 @@ export const fetchDiagrams = (id: string): Promise<Diagram[]> =>
     z.object({ diagrams: z.array(DiagramSchema) }).transform((bundle) => bundle.diagrams),
   )
 
-export const assetUrl =(prototypeId: string, path: string): string =>
-  `/api/assets/${encodeURIComponent(prototypeId)}/${path}`
+/**
+ * URL of a prototype file. Each path segment is encoded, so "#" or "?" in a file name stays
+ * part of the name. With a version, a changed file is not served from the browser cache.
+ */
+export function assetUrl(prototypeId: string, path: string, version?: string): string {
+  const segments = path.split('/').map(encodeURIComponent).join('/')
+  const query = version ? `?v=${encodeURIComponent(version)}` : ''
+  return `/api/assets/${encodeURIComponent(prototypeId)}/${segments}${query}`
+}
 
 export type EventType =
   | 'tour_started'
