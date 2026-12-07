@@ -7,6 +7,7 @@ import json
 import httpx2
 import pytest
 from openai import AsyncOpenAI
+from pydantic import TypeAdapter
 
 from showroom import store
 from showroom.agent import chat
@@ -22,7 +23,7 @@ from showroom.agent.chat import (
     to_wire,
 )
 from showroom.agent.llm import OpenAIClient, ToolCall
-from showroom.chat import CatalogEntry, TextDelta
+from showroom.chat import CatalogEntry, Command, TextDelta
 from showroom.db import connect
 from showroom.models import ChatMessage, Document
 
@@ -148,9 +149,10 @@ def test_unknown_ids_are_dropped_and_reported_to_the_model():
     ],
 )
 def test_accepted_calls_map_to_frontend_commands(tool, args, command):
-    """Each UI tool passes the guard with valid ids and maps to its commands.ts object."""
+    """Each UI tool passes the guard and maps to its command, a valid ``showroom.chat.Command``."""
     check_tool_call(tool, args, CATALOG, LIVE)
     assert to_wire(tool, args, LIVE.manifest.id) == command
+    TypeAdapter(Command).validate_python(command)
 
 
 @pytest.mark.parametrize(
