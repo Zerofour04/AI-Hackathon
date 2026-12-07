@@ -5,13 +5,14 @@ Changes here must be agreed with the agent and frontend owners.
 """
 
 import mimetypes
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .manifest.schema import Contact, Link, Manifest
+from .manifest.schema import EMAIL_PATTERN, Contact, Link, Manifest
 
 
 class Document(BaseModel):
@@ -188,6 +189,20 @@ class SubmissionCreated(SubmissionView):
 # --- Projects (showroom frontend) ---------------------------------------------
 
 
+_EMAIL = re.compile(EMAIL_PATTERN)
+
+
+def _team_contact(m: Manifest) -> list[Contact]:
+    """Card contact from the manifest's team. Team fields are free text, so take only what
+    passes Contact's checks: a bad team entry must not break the project listing."""
+    name = m.team.name.strip()[:100]
+    if not name:
+        return []
+    contact = (m.team.contact or "").strip()
+    email = contact if _EMAIL.fullmatch(contact) and len(contact) <= 200 else None
+    return [Contact(name=name, role="Team", email=email)]
+
+
 class Project(BaseModel):
     """A published prototype as a project card for the showroom frontend."""
 
@@ -204,7 +219,7 @@ class Project(BaseModel):
 
     @classmethod
     def from_manifest(cls, m: Manifest) -> "Project":
-        contacts = m.contacts or [Contact(name=m.team.name, role="Team", email=m.team.contact)]
+        contacts = m.contacts or _team_contact(m)
         return cls(
             id=m.id,
             title=m.name,

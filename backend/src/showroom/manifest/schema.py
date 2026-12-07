@@ -10,6 +10,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)]
 HttpUrl = Annotated[str, Field(pattern=r"^https?://\S+$")]
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
 def _relative_path(value: str) -> str:
@@ -50,7 +51,7 @@ class Link(_Strict):
 class Contact(_Strict):
     name: str = Field(min_length=1, max_length=100)
     role: str | None = Field(default=None, max_length=100)
-    email: str | None = Field(default=None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+    email: str | None = Field(default=None, pattern=EMAIL_PATTERN, max_length=200)
 
 
 class Demo(_Strict):
