@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { assetUrl, fetchDemos, fetchDiagrams, fetchManifest, fetchPrototypes } from '../api/client'
-import type { Step } from '../api/schemas'
+import type { DemoItem, Diagram, Manifest, PrototypeSummary, Step } from '../api/schemas'
 import {
   DEFAULT_META,
   DUMMY_PROJECTS,
@@ -51,6 +51,26 @@ export interface ProjectData {
   backendOnline: boolean
 }
 
+/** A backend prototype as a showroom project; no requests. */
+export function apiProject(
+  summary: PrototypeSummary,
+  manifest: Manifest,
+  demos: DemoItem[],
+  diagrams: Diagram[],
+): Project {
+  const meta = META_FOR_API_PROTOTYPES[summary.id] ?? DEFAULT_META
+  const repo = meta.links.repo ?? summary.source.url ?? undefined
+  return {
+    manifest,
+    demos,
+    diagrams,
+    sourceUrl: summary.source.url ?? null,
+    // The manifest's topic wins: the agent filters by it, and the guard checks it.
+    meta: { ...meta, topic: manifest.topic || meta.topic, links: { ...meta.links, repo } },
+    origin: 'api',
+  }
+}
+
 async function loadApiProjects(): Promise<Project[]> {
   const summaries = await fetchPrototypes()
   return Promise.all(
@@ -60,16 +80,7 @@ async function loadApiProjects(): Promise<Project[]> {
         fetchDemos(summary.id).catch(() => []),
         fetchDiagrams(summary.id).catch(() => []),
       ])
-      const meta = META_FOR_API_PROTOTYPES[summary.id] ?? DEFAULT_META
-      const repo = meta.links.repo ?? summary.source.url ?? undefined
-      return {
-        manifest,
-        demos,
-        diagrams,
-        sourceUrl: summary.source.url ?? null,
-        meta: { ...meta, links: { ...meta.links, repo } },
-        origin: 'api' as const,
-      }
+      return apiProject(summary, manifest, demos, diagrams)
     }),
   )
 }

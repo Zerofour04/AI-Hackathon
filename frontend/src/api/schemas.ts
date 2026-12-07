@@ -45,6 +45,8 @@ export const ManifestSchema = z.object({
   limits: z.array(z.string()),
   /** Animated preview image: a path in the repo, served at /api/assets/{id}/{preview}. */
   preview: z.string().nullish(),
+  /** Topic of the showroom map; the agent's filter commands name it. */
+  topic: z.string().nullish(),
 })
 
 export const SourceSchema = z.object({
