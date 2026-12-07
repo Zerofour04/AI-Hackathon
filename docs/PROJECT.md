@@ -164,12 +164,14 @@ steps:
 
 ### Context per turn
 
-- System prompt: role, honesty rules, tool usage rules, answer in the visitor's language (German or English) in 2–5 sentences, persona (stretch).
-- Catalog of all published prototypes (`id`, `name`, `one_liner`, `topic`): the allow-list for navigation.
-- Manifest of the open prototype (compact form, with the card fields) and its Mermaid diagrams as a numbered list of titles (the index for `show_diagram`).
-- README + FAQ of the open prototype, cut to a fixed budget (no RAG needed for the MVP).
-- Current demo state, as the frontend sends it (`current_step` while a tour runs).
-- Visitor memory (only with consent): the latest remembered turns.
+- System prompt (fixed, the same in every turn): role, honesty rules, tool usage rules, answer in the visitor's language (German or English) in 2–5 sentences, persona (stretch).
+- Context message: a user-role message before the chat, marked as data from the showroom, not instructions. It holds one labeled JSON value per line, within one budget of 30,000 characters, most important first:
+  - Manifest of the open prototype (compact form, with the card fields and the limits).
+  - Current demo state: only `current_step`, and only if it is a step of the open prototype.
+  - Its Mermaid diagrams as a numbered list of titles (the index for `show_diagram`; at most 10 titles of at most 80 characters).
+  - Visitor memory (only with consent): the latest remembered turns.
+  - Catalog of all published prototypes (`id`, `name`, `one_liner`, `topic`): the allow-list for navigation.
+  - README + FAQ of the open prototype, cut to the budget that is left (no RAG needed for the MVP).
 
 ### Tools
 
