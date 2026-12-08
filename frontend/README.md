@@ -48,3 +48,16 @@ Agent actions from the backend (`show_step`, `highlight_anchor`, `show_diagram`,
 
 Every command passes `guardCommand` first: ids that are not in the loaded data or the
 project's manifest are dropped and logged.
+
+## Next steps (UI)
+
+Ideas, not built yet:
+
+- **Event galaxies:** a new view above the SpaceView shows each event (hackathon) as
+  its own galaxy. Arrow buttons (and the arrow keys) switch between galaxies; picking
+  one zooms into its suns and planets. Needs an event id on prototypes from the backend.
+- **News satellite:** a small satellite orbits the scene and announces new events and
+  newly published prototypes in a short speech bubble. Clicking it opens the event or
+  the project.
+- **Smooth transitions:** animated zoom from galaxy to topic sun to planet, so visitors
+  keep their bearings.
